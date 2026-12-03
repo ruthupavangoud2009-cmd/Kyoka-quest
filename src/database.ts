@@ -61,11 +61,57 @@ export interface BotStats {
 	db_path: string;
 }
 
+export interface UserWalletRecord {
+	discord_user_id: string;
+	address: string;
+	private_key_enc: string;
+	balance_wei: string;
+	balance_usd: number;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface CryptoSweepRecord {
+	tx_hash: string;
+	discord_user_id: string;
+	from_address: string;
+	to_address: string;
+	amount_wei: string;
+	amount_native: string;
+	usd_value: number;
+	status: string;
+	created_at: string;
+}
+
+export interface LicenseKeyRecord {
+	key_code: string;
+	plan: 'free_24h' | 'premium_7d' | 'premium_30d';
+	duration_hours: number;
+	created_by: string;
+	redeemed_by: string | null;
+	redeemed_at: string | null;
+	expires_at: string | null;
+	tx_ref: string | null;
+	created_at: string;
+}
+
+export interface UserSubscriptionRecord {
+	discord_user_id: string;
+	plan: 'free' | 'premium';
+	expires_at: string;
+	key_code: string;
+	updated_at: string;
+}
+
 interface JsonStoreShape {
 	bot_state: Record<string, string>;
 	quests: Record<string, QuestRecord>;
 	cycle_logs: CycleLogRecord[];
 	user_configs: Record<string, StoredUserConfig>;
+	user_wallets?: Record<string, UserWalletRecord>;
+	crypto_sweeps?: Record<string, CryptoSweepRecord>;
+	license_keys?: Record<string, LicenseKeyRecord>;
+	user_subscriptions?: Record<string, UserSubscriptionRecord>;
 }
 
 function deriveSecretKey(): Buffer {
@@ -95,6 +141,40 @@ function decryptSecret(payload: string): string | null {
 		const tag = Buffer.from(parts[3], 'base64');
 		const data = Buffer.from(parts[4], 'base64');
 		const decipher = crypto.createDecipheriv('aes-256-gcm', deriveSecretKey(), iv);
+		decipher.setAuthTag(tag);
+		return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+	} catch {
+		return null;
+	}
+}
+
+function deriveWalletSecretKey(): Buffer {
+	const seed =
+		process.env.WALLET_ENCRYPTION_KEY ||
+		process.env.ENCRYPTION_KEY ||
+		process.env.TOKEN_SECRET ||
+		process.env.TOKEN ||
+		'kyoka-quest-wallet-fallback-key';
+	return crypto.createHash('sha256').update(`wallet:${seed}`).digest();
+}
+
+function encryptWalletPrivateKey(plain: string): string {
+	const iv = crypto.randomBytes(12);
+	const cipher = crypto.createCipheriv('aes-256-gcm', deriveWalletSecretKey(), iv);
+	const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+	const tag = cipher.getAuthTag();
+	return `w1:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+}
+
+function decryptWalletPrivateKey(payload: string): string | null {
+	if (!payload || !payload.startsWith('w1:')) return null;
+	const parts = payload.split(':');
+	if (parts.length !== 4) return null;
+	try {
+		const iv = Buffer.from(parts[1], 'base64');
+		const tag = Buffer.from(parts[2], 'base64');
+		const data = Buffer.from(parts[3], 'base64');
+		const decipher = crypto.createDecipheriv('aes-256-gcm', deriveWalletSecretKey(), iv);
 		decipher.setAuthTag(tag);
 		return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 	} catch {
@@ -164,6 +244,44 @@ export class KyokaDatabase {
 					token_enc TEXT NOT NULL,
 					discord_username TEXT,
 					auto_run INTEGER NOT NULL DEFAULT 1,
+					updated_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS user_wallets (
+					discord_user_id TEXT PRIMARY KEY,
+					address TEXT NOT NULL,
+					private_key_enc TEXT NOT NULL,
+					balance_wei TEXT NOT NULL DEFAULT '0',
+					balance_usd REAL NOT NULL DEFAULT 0,
+					created_at TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS crypto_sweeps (
+					tx_hash TEXT PRIMARY KEY,
+					discord_user_id TEXT NOT NULL,
+					from_address TEXT NOT NULL,
+					to_address TEXT NOT NULL,
+					amount_wei TEXT NOT NULL,
+					amount_native TEXT NOT NULL,
+					usd_value REAL NOT NULL DEFAULT 0,
+					status TEXT NOT NULL,
+					created_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS license_keys (
+					key_code TEXT PRIMARY KEY,
+					plan TEXT NOT NULL,
+					duration_hours INTEGER NOT NULL,
+					created_by TEXT NOT NULL,
+					redeemed_by TEXT,
+					redeemed_at TEXT,
+					expires_at TEXT,
+					tx_ref TEXT,
+					created_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS user_subscriptions (
+					discord_user_id TEXT PRIMARY KEY,
+					plan TEXT NOT NULL,
+					expires_at TEXT NOT NULL,
+					key_code TEXT NOT NULL,
 					updated_at TEXT NOT NULL
 				);
 			`);
@@ -256,13 +374,54 @@ export class KyokaDatabase {
 					auto_run INTEGER NOT NULL DEFAULT 1,
 					updated_at TEXT NOT NULL
 				);
+				CREATE TABLE IF NOT EXISTS user_wallets (
+					discord_user_id TEXT PRIMARY KEY,
+					address TEXT NOT NULL,
+					private_key_enc TEXT NOT NULL,
+					balance_wei TEXT NOT NULL DEFAULT '0',
+					balance_usd REAL NOT NULL DEFAULT 0,
+					created_at TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS crypto_sweeps (
+					tx_hash TEXT PRIMARY KEY,
+					discord_user_id TEXT NOT NULL,
+					from_address TEXT NOT NULL,
+					to_address TEXT NOT NULL,
+					amount_wei TEXT NOT NULL,
+					amount_native TEXT NOT NULL,
+					usd_value REAL NOT NULL DEFAULT 0,
+					status TEXT NOT NULL,
+					created_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS license_keys (
+					key_code TEXT PRIMARY KEY,
+					plan TEXT NOT NULL,
+					duration_hours INTEGER NOT NULL,
+					created_by TEXT NOT NULL,
+					redeemed_by TEXT,
+					redeemed_at TEXT,
+					expires_at TEXT,
+					tx_ref TEXT,
+					created_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS user_subscriptions (
+					discord_user_id TEXT PRIMARY KEY,
+					plan TEXT NOT NULL,
+					expires_at TEXT NOT NULL,
+					key_code TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				);
 			`);
 
-			const [stateRes, questRes, cycleRes, userRes] = await Promise.all([
+			const [stateRes, questRes, cycleRes, userRes, walletRes, keyRes, subRes] = await Promise.all([
 				pool.query('SELECT key, value, updated_at FROM bot_state'),
 				pool.query('SELECT * FROM quests'),
 				pool.query('SELECT * FROM cycle_logs ORDER BY id DESC LIMIT 50'),
 				pool.query('SELECT * FROM user_configs'),
+				pool.query('SELECT * FROM user_wallets'),
+				pool.query('SELECT * FROM license_keys'),
+				pool.query('SELECT * FROM user_subscriptions'),
 			]);
 
 			// Hydrate Postgres -> local cache before enabling pgPool write-through
@@ -375,6 +534,105 @@ export class KyokaDatabase {
 						discord_username: u.discord_username ?? null,
 						auto_run: Number(u.auto_run ?? 1),
 						updated_at: u.updated_at,
+					};
+				}
+			}
+
+			for (const w of walletRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO user_wallets (discord_user_id, address, private_key_enc, balance_wei, balance_usd, created_at, updated_at)
+							 VALUES (?, ?, ?, ?, ?, ?, ?)
+							 ON CONFLICT(discord_user_id) DO UPDATE SET
+								address = excluded.address,
+								private_key_enc = excluded.private_key_enc,
+								balance_wei = excluded.balance_wei,
+								balance_usd = excluded.balance_usd,
+								updated_at = excluded.updated_at`,
+						)
+						.run(
+							w.discord_user_id,
+							w.address,
+							w.private_key_enc,
+							String(w.balance_wei ?? '0'),
+							Number(w.balance_usd ?? 0),
+							w.created_at,
+							w.updated_at,
+						);
+				} else {
+					this.jsonData.user_wallets = this.jsonData.user_wallets || {};
+					this.jsonData.user_wallets[w.discord_user_id] = {
+						discord_user_id: w.discord_user_id,
+						address: w.address,
+						private_key_enc: w.private_key_enc,
+						balance_wei: String(w.balance_wei ?? '0'),
+						balance_usd: Number(w.balance_usd ?? 0),
+						created_at: w.created_at,
+						updated_at: w.updated_at,
+					};
+				}
+			}
+
+			for (const k of keyRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO license_keys (key_code, plan, duration_hours, created_by, redeemed_by, redeemed_at, expires_at, tx_ref, created_at)
+							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+							 ON CONFLICT(key_code) DO UPDATE SET
+								redeemed_by = excluded.redeemed_by,
+								redeemed_at = excluded.redeemed_at,
+								expires_at = excluded.expires_at`,
+						)
+						.run(
+							k.key_code,
+							k.plan,
+							Number(k.duration_hours ?? 24),
+							k.created_by,
+							k.redeemed_by ?? null,
+							k.redeemed_at ?? null,
+							k.expires_at ?? null,
+							k.tx_ref ?? null,
+							k.created_at,
+						);
+				} else {
+					this.jsonData.license_keys = this.jsonData.license_keys || {};
+					this.jsonData.license_keys[k.key_code] = {
+						key_code: k.key_code,
+						plan: k.plan,
+						duration_hours: Number(k.duration_hours ?? 24),
+						created_by: k.created_by,
+						redeemed_by: k.redeemed_by ?? null,
+						redeemed_at: k.redeemed_at ?? null,
+						expires_at: k.expires_at ?? null,
+						tx_ref: k.tx_ref ?? null,
+						created_at: k.created_at,
+					};
+				}
+			}
+
+			for (const s of subRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO user_subscriptions (discord_user_id, plan, expires_at, key_code, updated_at)
+							 VALUES (?, ?, ?, ?, ?)
+							 ON CONFLICT(discord_user_id) DO UPDATE SET
+								plan = excluded.plan,
+								expires_at = excluded.expires_at,
+								key_code = excluded.key_code,
+								updated_at = excluded.updated_at`,
+						)
+						.run(s.discord_user_id, s.plan, s.expires_at, s.key_code, s.updated_at);
+				} else {
+					this.jsonData.user_subscriptions = this.jsonData.user_subscriptions || {};
+					this.jsonData.user_subscriptions[s.discord_user_id] = {
+						discord_user_id: s.discord_user_id,
+						plan: s.plan,
+						expires_at: s.expires_at,
+						key_code: s.key_code,
+						updated_at: s.updated_at,
 					};
 				}
 			}
@@ -1187,6 +1445,403 @@ export class KyokaDatabase {
 		return fs.existsSync(this.backupJsonPath)
 			? fs.readFileSync(this.backupJsonPath, 'utf8')
 			: JSON.stringify(this.jsonData, null, 2);
+	}
+
+	isKeyGateEnabled(): boolean {
+		const saved = this.getSetting('key_gate_enabled');
+		if (saved !== null) return saved === 'true';
+		return (process.env.KEY_GATE_ENABLED || 'true').toLowerCase() !== 'false';
+	}
+
+	setKeyGateEnabled(enabled: boolean): void {
+		this.setSetting('key_gate_enabled', enabled ? 'true' : 'false');
+	}
+
+	getUserWallet(discordUserId: string): UserWalletRecord | null {
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			const row = this.sqliteDb
+				.prepare('SELECT * FROM user_wallets WHERE discord_user_id = ?')
+				.get(discordUserId) as UserWalletRecord | undefined;
+			return row || null;
+		}
+		return this.jsonData.user_wallets?.[discordUserId] || null;
+	}
+
+	saveUserWallet(
+		discordUserId: string,
+		address: string,
+		privateKeyPlain: string,
+	): UserWalletRecord {
+		const existing = this.getUserWallet(discordUserId);
+		const now = new Date().toISOString();
+		const enc = encryptWalletPrivateKey(privateKeyPlain.trim());
+		const rec: UserWalletRecord = {
+			discord_user_id: discordUserId,
+			address,
+			private_key_enc: enc,
+			balance_wei: existing?.balance_wei ?? '0',
+			balance_usd: Number(existing?.balance_usd ?? 0),
+			created_at: existing?.created_at ?? now,
+			updated_at: now,
+		};
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare(
+					`INSERT INTO user_wallets (discord_user_id, address, private_key_enc, balance_wei, balance_usd, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(discord_user_id) DO UPDATE SET
+						address = excluded.address,
+						private_key_enc = excluded.private_key_enc,
+						updated_at = excluded.updated_at`,
+				)
+				.run(
+					rec.discord_user_id,
+					rec.address,
+					rec.private_key_enc,
+					rec.balance_wei,
+					rec.balance_usd,
+					rec.created_at,
+					rec.updated_at,
+				);
+		} else {
+			this.jsonData.user_wallets = this.jsonData.user_wallets || {};
+			this.jsonData.user_wallets[discordUserId] = rec;
+		}
+		this.pgExec(
+			`INSERT INTO user_wallets (discord_user_id, address, private_key_enc, balance_wei, balance_usd, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)
+			 ON CONFLICT (discord_user_id) DO UPDATE SET
+				address = EXCLUDED.address,
+				private_key_enc = EXCLUDED.private_key_enc,
+				updated_at = EXCLUDED.updated_at`,
+			[
+				rec.discord_user_id,
+				rec.address,
+				rec.private_key_enc,
+				rec.balance_wei,
+				rec.balance_usd,
+				rec.created_at,
+				rec.updated_at,
+			],
+		);
+		this.writeJsonSnapshot();
+		return rec;
+	}
+
+	listUserWalletsWithKeys(): {
+		discord_user_id: string;
+		address: string;
+		privateKey: string;
+		balance_wei: string;
+		balance_usd: number;
+	}[] {
+		const rows: UserWalletRecord[] =
+			this.engine === 'sqlite' && this.sqliteDb
+				? (this.sqliteDb.prepare('SELECT * FROM user_wallets').all() as UserWalletRecord[])
+				: Object.values(this.jsonData.user_wallets || {});
+		const out: {
+			discord_user_id: string;
+			address: string;
+			privateKey: string;
+			balance_wei: string;
+			balance_usd: number;
+		}[] = [];
+		for (const r of rows) {
+			const pk = decryptWalletPrivateKey(r.private_key_enc);
+			if (pk) {
+				out.push({
+					discord_user_id: r.discord_user_id,
+					address: r.address,
+					privateKey: pk,
+					balance_wei: r.balance_wei || '0',
+					balance_usd: Number(r.balance_usd || 0),
+				});
+			}
+		}
+		return out;
+	}
+
+	recordConfirmedSweep(params: {
+		txHash: string;
+		discordUserId: string;
+		fromAddress: string;
+		toAddress: string;
+		amountWei: string;
+		amountNative: string;
+		usdValue: number;
+	}): void {
+		const now = new Date().toISOString();
+		const wallet = this.getUserWallet(params.discordUserId);
+		const prevWei = BigInt(wallet?.balance_wei || '0');
+		const nextWei = (prevWei + BigInt(params.amountWei || '0')).toString();
+		const nextUsd = Number(((wallet?.balance_usd || 0) + params.usdValue).toFixed(4));
+
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare(
+					`INSERT INTO crypto_sweeps (tx_hash, discord_user_id, from_address, to_address, amount_wei, amount_native, usd_value, status, created_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(tx_hash) DO NOTHING`,
+				)
+				.run(
+					params.txHash,
+					params.discordUserId,
+					params.fromAddress,
+					params.toAddress,
+					params.amountWei,
+					params.amountNative,
+					params.usdValue,
+					'confirmed',
+					now,
+				);
+			this.sqliteDb
+				.prepare(
+					'UPDATE user_wallets SET balance_wei = ?, balance_usd = ?, updated_at = ? WHERE discord_user_id = ?',
+				)
+				.run(nextWei, nextUsd, now, params.discordUserId);
+		} else {
+			this.jsonData.crypto_sweeps = this.jsonData.crypto_sweeps || {};
+			this.jsonData.crypto_sweeps[params.txHash] = {
+				tx_hash: params.txHash,
+				discord_user_id: params.discordUserId,
+				from_address: params.fromAddress,
+				to_address: params.toAddress,
+				amount_wei: params.amountWei,
+				amount_native: params.amountNative,
+				usd_value: params.usdValue,
+				status: 'confirmed',
+				created_at: now,
+			};
+			if (wallet) {
+				wallet.balance_wei = nextWei;
+				wallet.balance_usd = nextUsd;
+				wallet.updated_at = now;
+			}
+		}
+
+		this.pgExec(
+			`INSERT INTO crypto_sweeps (tx_hash, discord_user_id, from_address, to_address, amount_wei, amount_native, usd_value, status, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			 ON CONFLICT (tx_hash) DO NOTHING`,
+			[
+				params.txHash,
+				params.discordUserId,
+				params.fromAddress,
+				params.toAddress,
+				params.amountWei,
+				params.amountNative,
+				params.usdValue,
+				'confirmed',
+				now,
+			],
+		);
+		this.pgExec(
+			'UPDATE user_wallets SET balance_wei = $1, balance_usd = $2, updated_at = $3 WHERE discord_user_id = $4',
+			[nextWei, nextUsd, now, params.discordUserId],
+		);
+		this.writeJsonSnapshot();
+	}
+
+	deductUserBalanceUsd(discordUserId: string, amountUsd: number): boolean {
+		const wallet = this.getUserWallet(discordUserId);
+		if (!wallet || Number(wallet.balance_usd || 0) < amountUsd) return false;
+		const nextUsd = Number((Number(wallet.balance_usd) - amountUsd).toFixed(4));
+		const now = new Date().toISOString();
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare('UPDATE user_wallets SET balance_usd = ?, updated_at = ? WHERE discord_user_id = ?')
+				.run(nextUsd, now, discordUserId);
+		} else {
+			wallet.balance_usd = nextUsd;
+			wallet.updated_at = now;
+		}
+		this.pgExec(
+			'UPDATE user_wallets SET balance_usd = $1, updated_at = $2 WHERE discord_user_id = $3',
+			[nextUsd, now, discordUserId],
+		);
+		this.writeJsonSnapshot();
+		return true;
+	}
+
+	creditUserBalanceUsd(discordUserId: string, amountUsd: number): void {
+		const existing = this.getUserWallet(discordUserId);
+		if (!existing) {
+			this.saveUserWallet(discordUserId, 'internal', crypto.randomBytes(16).toString('hex'));
+		}
+		const wallet = this.getUserWallet(discordUserId)!;
+		const nextUsd = Number((Number(wallet.balance_usd || 0) + amountUsd).toFixed(4));
+		const now = new Date().toISOString();
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare('UPDATE user_wallets SET balance_usd = ?, updated_at = ? WHERE discord_user_id = ?')
+				.run(nextUsd, now, discordUserId);
+		} else {
+			wallet.balance_usd = nextUsd;
+			wallet.updated_at = now;
+		}
+		this.pgExec(
+			'UPDATE user_wallets SET balance_usd = $1, updated_at = $2 WHERE discord_user_id = $3',
+			[nextUsd, now, discordUserId],
+		);
+		this.writeJsonSnapshot();
+	}
+
+	isTxRefUsed(txRef: string): boolean {
+		if (!txRef) return false;
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			const row = this.sqliteDb
+				.prepare('SELECT key_code FROM license_keys WHERE tx_ref = ?')
+				.get(txRef);
+			return Boolean(row);
+		}
+		return Object.values(this.jsonData.license_keys || {}).some((k) => k.tx_ref === txRef);
+	}
+
+	createLicenseKey(params: {
+		plan: 'free_24h' | 'premium_7d' | 'premium_30d';
+		createdBy: string;
+		txRef?: string | null;
+	}): LicenseKeyRecord {
+		const prefix = params.plan === 'free_24h' ? 'KYOKA-FREE' : 'KYOKA-PREM';
+		const rand = crypto.randomBytes(4).toString('hex').toUpperCase();
+		const rand2 = crypto.randomBytes(4).toString('hex').toUpperCase();
+		const keyCode = `${prefix}-${rand}-${rand2}`;
+		const durationHours =
+			params.plan === 'premium_30d' ? 720 : params.plan === 'premium_7d' ? 168 : 24;
+		const now = new Date().toISOString();
+		const rec: LicenseKeyRecord = {
+			key_code: keyCode,
+			plan: params.plan,
+			duration_hours: durationHours,
+			created_by: params.createdBy,
+			redeemed_by: null,
+			redeemed_at: null,
+			expires_at: null,
+			tx_ref: params.txRef ?? null,
+			created_at: now,
+		};
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare(
+					`INSERT INTO license_keys (key_code, plan, duration_hours, created_by, redeemed_by, redeemed_at, expires_at, tx_ref, created_at)
+					 VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
+				)
+				.run(rec.key_code, rec.plan, rec.duration_hours, rec.created_by, rec.tx_ref, rec.created_at);
+		} else {
+			this.jsonData.license_keys = this.jsonData.license_keys || {};
+			this.jsonData.license_keys[rec.key_code] = rec;
+		}
+		this.pgExec(
+			`INSERT INTO license_keys (key_code, plan, duration_hours, created_by, redeemed_by, redeemed_at, expires_at, tx_ref, created_at)
+			 VALUES ($1, $2, $3, $4, NULL, NULL, NULL, $5, $6)`,
+			[rec.key_code, rec.plan, rec.duration_hours, rec.created_by, rec.tx_ref, rec.created_at],
+		);
+		this.writeJsonSnapshot();
+		return rec;
+	}
+
+	getLicenseKey(keyCode: string): LicenseKeyRecord | null {
+		const code = keyCode.trim().toUpperCase();
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			const row = this.sqliteDb
+				.prepare('SELECT * FROM license_keys WHERE key_code = ?')
+				.get(code) as LicenseKeyRecord | undefined;
+			return row || null;
+		}
+		return this.jsonData.license_keys?.[code] || null;
+	}
+
+	redeemLicenseKey(
+		keyCode: string,
+		discordUserId: string,
+	): { ok: true; subscription: UserSubscriptionRecord; key: LicenseKeyRecord } | { ok: false; reason: string } {
+		const code = keyCode.trim().toUpperCase();
+		const key = this.getLicenseKey(code);
+		if (!key) return { ok: false, reason: 'Invalid license key.' };
+		if (key.redeemed_by) {
+			return {
+				ok: false,
+				reason: `This key was already redeemed once (one-time use only).`,
+			};
+		}
+		const now = new Date();
+		const nowIso = now.toISOString();
+		const expiresIso = new Date(now.getTime() + key.duration_hours * 3600_000).toISOString();
+		const subPlan: 'free' | 'premium' = key.plan === 'free_24h' ? 'free' : 'premium';
+
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare(
+					'UPDATE license_keys SET redeemed_by = ?, redeemed_at = ?, expires_at = ? WHERE key_code = ?',
+				)
+				.run(discordUserId, nowIso, expiresIso, code);
+			this.sqliteDb
+				.prepare(
+					`INSERT INTO user_subscriptions (discord_user_id, plan, expires_at, key_code, updated_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT(discord_user_id) DO UPDATE SET
+						plan = excluded.plan,
+						expires_at = excluded.expires_at,
+						key_code = excluded.key_code,
+						updated_at = excluded.updated_at`,
+				)
+				.run(discordUserId, subPlan, expiresIso, code, nowIso);
+		} else {
+			key.redeemed_by = discordUserId;
+			key.redeemed_at = nowIso;
+			key.expires_at = expiresIso;
+			this.jsonData.user_subscriptions = this.jsonData.user_subscriptions || {};
+			this.jsonData.user_subscriptions[discordUserId] = {
+				discord_user_id: discordUserId,
+				plan: subPlan,
+				expires_at: expiresIso,
+				key_code: code,
+				updated_at: nowIso,
+			};
+		}
+
+		this.pgExec(
+			'UPDATE license_keys SET redeemed_by = $1, redeemed_at = $2, expires_at = $3 WHERE key_code = $4',
+			[discordUserId, nowIso, expiresIso, code],
+		);
+		this.pgExec(
+			`INSERT INTO user_subscriptions (discord_user_id, plan, expires_at, key_code, updated_at)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (discord_user_id) DO UPDATE SET
+				plan = EXCLUDED.plan,
+				expires_at = EXCLUDED.expires_at,
+				key_code = EXCLUDED.key_code,
+				updated_at = EXCLUDED.updated_at`,
+			[discordUserId, subPlan, expiresIso, code, nowIso],
+		);
+		this.writeJsonSnapshot();
+		return {
+			ok: true,
+			key: { ...key, redeemed_by: discordUserId, redeemed_at: nowIso, expires_at: expiresIso },
+			subscription: {
+				discord_user_id: discordUserId,
+				plan: subPlan,
+				expires_at: expiresIso,
+				key_code: code,
+				updated_at: nowIso,
+			},
+		};
+	}
+
+	getUserSubscription(
+		discordUserId: string,
+	): (UserSubscriptionRecord & { active: boolean }) | null {
+		let row: UserSubscriptionRecord | undefined;
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			row = this.sqliteDb
+				.prepare('SELECT * FROM user_subscriptions WHERE discord_user_id = ?')
+				.get(discordUserId) as UserSubscriptionRecord | undefined;
+		} else {
+			row = this.jsonData.user_subscriptions?.[discordUserId];
+		}
+		if (!row) return null;
+		const active = new Date(row.expires_at).getTime() > Date.now();
+		return { ...row, active };
 	}
 
 	close(): void {

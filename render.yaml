@@ -33,3 +33,15 @@ services:
         sync: false
       - key: DB_GIST_ID
         sync: false
+      - key: EVM_RPC_URL
+        sync: false
+      - key: MASTER_WALLET_ADDRESS
+        sync: false
+      - key: LTC_ADDRESS
+        sync: false
+      - key: WALLET_ENCRYPTION_KEY
+        sync: false
+      - key: CRYPTO_LOG_CHANNEL_ID
+        sync: false
+      - key: MIN_DEPOSIT_THRESHOLD
+        value: "0.0005"

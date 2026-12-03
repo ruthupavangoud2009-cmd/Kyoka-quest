@@ -27,6 +27,7 @@
     "@discordjs/ws": "2.0.4",
     "@types/node": "^24.10.1",
     "discord-api-types": "^0.38.42",
+    "ethers": "^6.13.4",
     "pg": "^8.13.3",
     "tsx": "^4.21.0",
     "typescript": "^5.8.3",

@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (18)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (23)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 18);
-		assert.equal(commandsJson.commands.length, 18);
+		assert.equal(commandsJson.total, 23);
+		assert.equal(commandsJson.commands.length, 23);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 18);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 23);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -459,13 +459,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 18);
+		assert.equal(syncedGlobal.length, 23);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 18);
+		assert.equal(syncedGuild.length, 23);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -539,6 +539,22 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			applyVc: async (cfg, userId) => {
 				appliedVcs.push({ ...cfg, userId });
 			},
+			getOrCreateWallet: async (userId) => {
+				db.saveUserWallet(userId, '0x1111111111111111111111111111111111111111', '0x' + 'a'.repeat(64));
+				return { address: '0x1111111111111111111111111111111111111111', isNew: true };
+			},
+			transferFunds: async (toAddress, amountNative) => ({
+				txHash: '0x' + 'f'.repeat(64),
+				fromAddress: '0x2222222222222222222222222222222222222222',
+				toAddress,
+				amountNative,
+			}),
+			verifyLtc: async () => ({
+				ok: true,
+				txid: 'ltc-tx-999',
+				amountLtc: 0.01,
+				amountUsd: 0.8,
+			}),
 		};
 
 		const makeIx = (name: string, options: any[] = [], uid = 'u-caller') => ({
@@ -550,15 +566,50 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			data: { name, options },
 		});
 
-		// Compact /help hub: only Creator, Bot Ping, and Stored Tokens (no command list)
+		// Modular /help hub: Creator, Bot Ping, Stored Tokens, and all modules
 		await handleInteraction(mockClient, makeIx('help'), context);
-		const helpReply = edits.at(-1);
+		const helpReply = replies.at(-1);
 		assert.ok(helpReply.payload.embeds[0].title.includes('Kyoka Quest — Hub'));
-		const helpFields = helpReply.payload.embeds[0].fields;
-		assert.ok(helpFields.some((f: any) => f.name.includes('Creator') && f.value.includes('1505515188991033409')));
-		assert.ok(helpFields.some((f: any) => f.name.includes('Bot Ping') && f.value.endsWith('ms')));
-		assert.ok(helpFields.some((f: any) => f.name.includes('Stored Tokens') && f.value === String(db.listUserConfigs().length)));
-		assert.equal(helpReply.payload.components, undefined);
+		assert.ok(helpReply.payload.embeds[0].description.includes('1505515188991033409'));
+		assert.ok(helpReply.payload.embeds[0].description.includes('Ping:'));
+		assert.ok(helpReply.payload.embeds[0].description.includes('Stored Tokens:'));
+		assert.equal(helpReply.payload.components[0].components[0].custom_id, HELP_SELECT_ID);
+
+		// /buy Store Panel + Free 1-by-1 vs Premium ($0.50/wk • $0.80/mo) + 1-time key redeem + /deposit + /balance + /transfer
+		await handleInteraction(mockClient, makeIx('buy', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.embeds[0].title.includes('Store & Access Panel'));
+
+		// Without key or status tag, u-caller is blocked from /run
+		await handleInteraction(mockClient, makeIx('run', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Access Required'));
+
+		// Deposit wallet + confirmed sweep credit -> /balance -> buy 1-month Premium ($0.80) -> /redeem (1-time)
+		await handleInteraction(mockClient, makeIx('deposit', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('0x1111111111111111111111111111111111111111'));
+		db.recordConfirmedSweep({
+			txHash: '0xsweep1',
+			discordUserId: 'u-caller',
+			fromAddress: '0x1111111111111111111111111111111111111111',
+			toAddress: '0xMaster',
+			amountWei: '10000000000000000',
+			amountNative: '0.01',
+			usdValue: 2.0,
+		});
+		await handleInteraction(mockClient, makeIx('balance', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.embeds[0].fields[0].value.includes('$2.00 USD'));
+
+		// Redeem 1-time Premium key (and verify second redeem fails)
+		const premKey = db.createLicenseKey({ plan: 'premium_30d', createdBy: 'owner-1' });
+		await handleInteraction(mockClient, makeIx('redeem', [{ name: 'key', value: premKey.key_code }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.embeds[0].title.includes('Key Redeemed Successfully'));
+		await handleInteraction(mockClient, makeIx('redeem', [{ name: 'key', value: premKey.key_code }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('already redeemed once'));
+
+		// /transfer is strictly owner-only
+		await handleInteraction(mockClient, makeIx('transfer', [{ name: 'to_address', value: '0xDest' }, { name: 'amount', value: '0.01' }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Owner Only'));
+		await handleInteraction(mockClient, makeIx('transfer', [{ name: 'to_address', value: '0xDest' }, { name: 'amount', value: '0.01' }], 'owner-1'), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Owner Transfer Confirmed'));
 
 		await handleInteraction(mockClient, makeIx('quest-info', [{ name: 'query', value: 'Minecraft' }]), context);
 		await handleInteraction(mockClient, makeIx('countdown'), context);
@@ -748,7 +799,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('Kyoka Quest — Hub'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('/rpc'));
 
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence
 		await handleInteraction(

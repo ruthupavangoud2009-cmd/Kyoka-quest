@@ -45,6 +45,13 @@ import {
 	defaultVcConfig,
 	describeVcConfig,
 } from './voice';
+import {
+	PLAN_PRICING,
+	getLtcPriceUsd,
+	getOrCreateDepositWallet,
+	transferFromBotWallet,
+	verifyLtcPayment,
+} from './crypto';
 
 export { COMMAND_DOCS, type CommandCategory, type CommandDocEntry };
 
@@ -83,6 +90,8 @@ const OWNER_ACTIONS = [
 	{ name: 'reconnect — Force Gateway reconnect & reapply RPC', value: 'reconnect' },
 	{ name: 'dbclear — Clear stored quest/cycle logs (keeps tokens)', value: 'dbclear' },
 	{ name: 'backup — Export private encrypted DB backup JSON', value: 'backup' },
+	{ name: 'genkey — Generate 1-time license key (value=free|7d|30d)', value: 'genkey' },
+	{ name: 'keygate — Require license keys for access (value=on|off)', value: 'keygate' },
 	{ name: 'say — Send bot message in channel (value=<text>)', value: 'say' },
 ];
 
@@ -403,6 +412,53 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'buy',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Open Kyoka Quest Store (Free Status/Invite Plan OR Premium $0.50/wk • $0.80/mo)',
+		},
+		{
+			name: 'redeem',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Redeem a 1-time Free 24h or Premium license key',
+			options: [
+				{
+					name: 'key',
+					description: 'Your 1-time license key (e.g. KYOKA-FREE-... or KYOKA-PREM-...)',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
+		{
+			name: 'deposit',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Generate your unique EVM deposit wallet address (DMed privately)',
+		},
+		{
+			name: 'balance',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'View your confirmed internal balance, deposit wallet & active plan',
+		},
+		{
+			name: 'transfer',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: transfer native funds from the bot wallet',
+			options: [
+				{
+					name: 'to_address',
+					description: 'Destination EVM wallet address (defaults to MASTER_WALLET_ADDRESS)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'amount',
+					description: 'Amount in native token (e.g. 0.01)',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -436,6 +492,12 @@ export interface CommandRuntimeContext {
 	isRunActive: (userId: string) => boolean;
 	applyRpc: (config: RpcConfig, userId?: string) => Promise<void>;
 	applyVc?: (config: VcConfig, userId?: string) => Promise<void>;
+	getOrCreateWallet?: (userId: string) => Promise<{ address: string; isNew: boolean }>;
+	transferFunds?: (
+		toAddress: string,
+		amountNative: string,
+	) => Promise<{ txHash: string; fromAddress: string; toAddress: string; amountNative: string }>;
+	verifyLtc?: typeof verifyLtcPayment;
 	statusBioStore?: UserStatusBioStore;
 	getBotToken?: () => string;
 	syncCommands?: () => Promise<string[]>;
@@ -686,37 +748,62 @@ async function handleHelp(
 	context: CommandRuntimeContext,
 ): Promise<void> {
 	const started = Date.now();
-	if (inv.source === 'slash') {
-		await res.defer(false);
+	const prefix = context.db.getPrefix();
+	const rawLookup = String(inv.args.command || inv.args.tab || '')
+		.trim()
+		.toLowerCase()
+		.replace(/^\//, '');
+
+	const isSingleCommandQuery =
+		inv.source !== 'button' &&
+		rawLookup &&
+		COMMAND_DOCS.some((c) => c.name === rawLookup);
+
+	if (isSingleCommandQuery) {
+		const doc = COMMAND_DOCS.find((c) => c.name === rawLookup)!;
+		await res.updateOrReply({
+			embeds: [buildSingleCommandHelpEmbed(doc, prefix)],
+			components: buildModularHelpComponents('overview'),
+		});
+		return;
 	}
+
+	const tabKey = normalizeHelpTabKey(rawLookup);
+	const knownTabs = new Set([
+		'overview',
+		'quests',
+		'rpc',
+		'buy',
+		'account',
+		'utility',
+		'owner',
+	]);
+
+	if (rawLookup && !knownTabs.has(tabKey)) {
+		await res.reply({
+			ephemeral: true,
+			content: `No help entry found for \`${rawLookup}\`. Try \`/help\` or \`${prefix}help\`.`,
+		});
+		return;
+	}
+
 	const pingMs = Math.max(1, Date.now() - started);
 	const stats = context.db.getStats();
-	const dbLabel = context.db.pgEnabled
-		? 'PostgreSQL (Persistent)'
-		: `${stats.db_engine.toUpperCase()} (Local)`;
-
-	const payload = {
+	await res.updateOrReply({
 		embeds: [
-			{
-				title: '⚡ Kyoka Quest — Hub',
-				color: 0x5865f2,
-				fields: [
-					{ name: '👑 Creator', value: '<@1505515188991033409>', inline: true },
-					{ name: '🏓 Bot Ping', value: `${pingMs}ms`, inline: true },
-					{ name: '🔐 Stored Tokens', value: `${stats.configured_accounts}`, inline: true },
-				],
-				footer: {
-					text: `Database: ${dbLabel}`,
-				},
-			},
+			buildModuleHelpEmbed({
+				tabKey,
+				prefix,
+				applicationId: context.applicationId,
+				runtime: context.runtime,
+				configuredAccounts: stats.configured_accounts,
+				intervalMinutes: context.db.getCheckIntervalMinutes(),
+				rpcConfig: context.db.getRpcConfig(),
+				pingMs,
+			}),
 		],
-	};
-
-	if (inv.source === 'slash') {
-		await res.editReply(payload);
-	} else {
-		await res.updateOrReply(payload);
-	}
+		components: buildModularHelpComponents(tabKey),
+	});
 }
 
 async function handlePing(
@@ -1402,6 +1489,17 @@ async function handleRun(
 				)
 			: scan.validQuests;
 
+		const plan = getUserEffectivePlan(inv.caller.id, context);
+		if (plan === 'free' && !questFilter && targets.length > 1) {
+			await res.editReply({
+				content:
+					`🎁 **Free 24h Plan Limit:** On the Free plan, you must select **1 quest at a time**!\n` +
+					`• Use \`/run quest:<quest_id_or_name>\` or pick 1 quest from \`/welcome\` / \`/quests\`.\n` +
+					`• Or upgrade to **Premium** (\`$0.50/week\` • \`$0.80/month\`) in \`/buy\` to **Run All** quests at once!`,
+			});
+			return;
+		}
+
 		if (targets.length === 0) {
 			await res.editReply({
 				content: `Scanned **@${scan.username}**: no matching incomplete quests to run (${scan.completedQuests.length} already completed).`,
@@ -2022,6 +2120,578 @@ async function handleVc(
 	await res.updateOrReply(buildVcStudioPayload(next, prefix, banner));
 }
 
+const BUY_BTN_PREFIX = 'kyoka_buy:';
+
+async function resolveUserEffectivePlan(
+	userId: string,
+	context: CommandRuntimeContext,
+): Promise<'admin' | 'premium' | 'free' | 'none'> {
+	if (isBotAdmin(userId, context)) return 'admin';
+	const sub = context.db.getUserSubscription(userId);
+	if (sub && sub.active && sub.plan === 'premium') return 'premium';
+
+	const gate = context.db.getStatusGate();
+	const requiredText = (gate.requiredText || process.env.FREE_GATE_TEXT || 'gg.kyoka').trim();
+	if (sub && sub.active && sub.plan === 'free') {
+		// If statusBioStore is available, ensure user still keeps requiredText in status/bio
+		if (context.statusBioStore && requiredText) {
+			const elig = await context.statusBioStore.checkEligibility(
+				userId,
+				{ ...gate, enabled: true, requiredText },
+				{
+					isOwnerOrAdmin: false,
+					botToken: context.getBotToken?.(),
+					userToken: context.getEnvUserToken(),
+				},
+			);
+			return elig.allowed ? 'free' : 'none';
+		}
+		return 'free';
+	}
+
+	// Also allow Free Plan directly if they currently have requiredText in Discord status/bio
+	if (context.statusBioStore && requiredText) {
+		const elig = await context.statusBioStore.checkEligibility(
+			userId,
+			{ ...gate, enabled: true, requiredText },
+			{
+				isOwnerOrAdmin: false,
+				botToken: context.getBotToken?.(),
+				userToken: context.getEnvUserToken(),
+			},
+		);
+		if (elig.allowed) return 'free';
+	}
+
+	return context.db.isKeyGateEnabled() ? 'none' : 'premium';
+}
+
+function getUserEffectivePlan(
+	userId: string,
+	context: CommandRuntimeContext,
+): 'admin' | 'premium' | 'free' | 'none' {
+	if (isBotAdmin(userId, context)) return 'admin';
+	const sub = context.db.getUserSubscription(userId);
+	if (sub && sub.active) return sub.plan;
+	return context.db.isKeyGateEnabled() ? 'none' : 'premium';
+}
+
+function buildBuyPanelPayload(prefix: string): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '💎 Kyoka Quest — Store & Access Panel',
+				color: 0xe67e22,
+				description:
+					'Choose how you want to unlock **Kyoka Quest** (Quests, Rich Presence & 24/7 Voice Stream):',
+				fields: [
+					{
+						name: '🎁 Free Access (Keep gg./... in Status/Bio)',
+						value: [
+							'• **Cost:** Free — stays active **as long as you keep the tag in your Status/Bio** (or invite a friend)',
+							'• **Includes:** Quests (**1-by-1 selection**), User RPC & VC',
+						].join('\n'),
+						inline: false,
+					},
+					{
+						name: '👑 Premium Access ($0.50/wk • $0.80/mo)',
+						value: [
+							'• **1 Week:** `$0.50` in Litecoin (`LTC`) or `/balance`',
+							'• **1 Month:** `$0.80` in Litecoin (`LTC`) or `/balance`',
+							'• **Includes:** **Run ALL Quests at once**, Unlimited RPC, 24/7 VC Live Stream & Priority',
+						].join('\n'),
+						inline: false,
+					},
+				],
+				footer: {
+					text: `Already have a key? Use /redeem <key> or ${prefix}redeem <key> (1-time use)`,
+				},
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{
+						type: 2,
+						style: 3,
+						label: '🎁 Free Access (24h)',
+						custom_id: `${BUY_BTN_PREFIX}free`,
+					},
+					{
+						type: 2,
+						style: 1,
+						label: '💎 Premium ($0.50 / $0.80)',
+						custom_id: `${BUY_BTN_PREFIX}premium`,
+					},
+				],
+			},
+		],
+	};
+}
+
+async function deliverKeyToUser(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	client: any,
+	keyCode: string,
+	planLabel: string,
+	prefix: string,
+): Promise<void> {
+	const msg =
+		`🎉 **${planLabel} Key Generated!**\n` +
+		`🔑 Your 1-time key: \`${keyCode}\`\n` +
+		`Redeem it now with \`/redeem key:${keyCode}\` (or \`${prefix}redeem ${keyCode}\`).`;
+
+	let dmed = false;
+	try {
+		if (client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+			const dm = await client.api.users.createDM(inv.caller.id);
+			if (dm?.id) {
+				await client.api.channels.createMessage(dm.id, { content: msg });
+				dmed = true;
+			}
+		}
+	} catch {
+		dmed = false;
+	}
+
+	await res.reply({
+		ephemeral: true,
+		content: dmed ? `${msg}\n\n📬 Also sent to your DMs!` : msg,
+	});
+}
+
+async function handleBuy(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const subAction = String(inv.args.plan || inv.args.action || '').trim().toLowerCase();
+
+	if (!subAction || subAction === 'panel') {
+		await res.updateOrReply(buildBuyPanelPayload(prefix));
+		return;
+	}
+
+	if (subAction === 'free') {
+		const freeText = (
+			context.db.getStatusGate().requiredText ||
+			process.env.FREE_GATE_TEXT ||
+			'gg.kyoka'
+		).trim();
+		await res.updateOrReply({
+			embeds: [
+				{
+					title: '🎁 Free Access — 24h Key Task',
+					color: 0x57f287,
+					description:
+						'Complete **either** task below, then click **Verify & Get 24h Key**:\n\n' +
+						`**Option A (Status / Bio):** Put \`${freeText}\` in your Discord Custom Status or Bio\n` +
+						`**Option B (Invite a Friend):** Invite a friend to the server using your invite link`,
+					footer: {
+						text: 'Free 24h plan lets you run quests 1-by-1 + User RPC!',
+					},
+				},
+			],
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 2,
+							style: 3,
+							label: '✅ Verify & Get 24h Key',
+							custom_id: `${BUY_BTN_PREFIX}verify_free`,
+						},
+						{
+							type: 2,
+							style: 2,
+							label: '⬅ Back to Store',
+							custom_id: `${BUY_BTN_PREFIX}panel`,
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction === 'verify_free') {
+		const gate = context.db.getStatusGate();
+		const requiredText = (gate.requiredText || process.env.FREE_GATE_TEXT || 'gg.kyoka').trim();
+		let verified = false;
+		let verifyReason = '';
+
+		if (context.statusBioStore) {
+			const elig = await context.statusBioStore.checkEligibility(
+				inv.caller.id,
+				{ ...gate, enabled: true, requiredText },
+				{
+					isOwnerOrAdmin: false,
+					botToken: context.getBotToken?.(),
+					userToken: context.getEnvUserToken(),
+					forceRefreshBio: true,
+				},
+			);
+			verified = elig.allowed;
+			verifyReason = elig.reason;
+		} else {
+			verified = true;
+		}
+
+		if (!verified) {
+			await res.reply({
+				ephemeral: true,
+				content:
+					`❌ Task not verified yet: ${verifyReason}\n` +
+					`Add \`${requiredText}\` to your Discord Status or Bio (or invite a friend), then click **Verify & Get 24h Key** again!`,
+			});
+			return;
+		}
+
+		const key = context.db.createLicenseKey({
+			plan: 'free_24h',
+			createdBy: inv.caller.id,
+			txRef: `free:${inv.caller.id}:${Date.now()}`,
+		});
+		await deliverKeyToUser(inv, res, client, key.key_code, 'Free 24h Access', prefix);
+		return;
+	}
+
+	if (subAction === 'premium') {
+		await res.updateOrReply({
+			embeds: [
+				{
+					title: '👑 Kyoka Premium — Choose Duration',
+					color: 0x9b59b6,
+					description:
+						'Unlock **Run All Quests**, **Unlimited User RPC**, and **24/7 VC Live Stream**!\n' +
+						'Select a plan below to get your **Litecoin (LTC)** checkout or pay instantly with `/balance`:',
+					fields: [
+						{ name: '⚡ 1 Week Premium', value: '**$0.50** (168 hours)', inline: true },
+						{ name: '👑 1 Month Premium', value: '**$0.80** (720 hours)', inline: true },
+					],
+				},
+			],
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 2,
+							style: 1,
+							label: '⚡ 1 Week ($0.50)',
+							custom_id: `${BUY_BTN_PREFIX}prem_7d`,
+						},
+						{
+							type: 2,
+							style: 3,
+							label: '👑 1 Month ($0.80)',
+							custom_id: `${BUY_BTN_PREFIX}prem_30d`,
+						},
+						{
+							type: 2,
+							style: 2,
+							label: '⬅ Back',
+							custom_id: `${BUY_BTN_PREFIX}panel`,
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction === 'prem_7d' || subAction === 'prem_30d') {
+		const isMonth = subAction === 'prem_30d';
+		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
+		const planInfo = PLAN_PRICING[planKey];
+		const ltcAddress = (process.env.LTC_ADDRESS || '').trim();
+		const ltcPrice = await getLtcPriceUsd();
+		const expectedLtc = (planInfo.priceUsd / ltcPrice).toFixed(6);
+		const tag = isMonth ? '30d' : '7d';
+
+		await res.updateOrReply({
+			embeds: [
+				{
+					title: `💎 Checkout — ${planInfo.label} ($${planInfo.priceUsd.toFixed(2)})`,
+					color: 0xf1c40f,
+					description:
+						`Send **\`${expectedLtc} LTC\`** (~$${planInfo.priceUsd.toFixed(2)} USD) to the Litecoin address below, then click **Verify LTC Payment**:\n\n` +
+						`**LTC Address:** \`${ltcAddress || 'Not configured — ask Owner to set LTC_ADDRESS'}\``,
+					fields: [
+						{ name: 'Amount (LTC)', value: `\`${expectedLtc} LTC\``, inline: true },
+						{ name: 'Price (USD)', value: `$${planInfo.priceUsd.toFixed(2)}`, inline: true },
+						{ name: 'LTC Rate', value: `$${ltcPrice.toFixed(2)}`, inline: true },
+					],
+					footer: {
+						text: 'Or pay instantly using your confirmed /balance from /deposit!',
+					},
+				},
+			],
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 2,
+							style: 3,
+							label: '🔍 Verify LTC Payment',
+							custom_id: `${BUY_BTN_PREFIX}check_ltc:${tag}`,
+						},
+						{
+							type: 2,
+							style: 1,
+							label: `💳 Pay $${planInfo.priceUsd.toFixed(2)} w/ Balance`,
+							custom_id: `${BUY_BTN_PREFIX}pay_bal:${tag}`,
+						},
+						{
+							type: 2,
+							style: 2,
+							label: '⬅ Back',
+							custom_id: `${BUY_BTN_PREFIX}premium`,
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction.startsWith('check_ltc:')) {
+		const isMonth = subAction.endsWith('30d');
+		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
+		const planInfo = PLAN_PRICING[planKey];
+		const ltcAddress = (process.env.LTC_ADDRESS || '').trim();
+		const verifier = context.verifyLtc || verifyLtcPayment;
+		const check = await verifier({
+			db: context.db,
+			ltcAddress,
+			expectedUsd: planInfo.priceUsd,
+			txId: inv.args.txid ? String(inv.args.txid) : undefined,
+		});
+		if (!check.ok) {
+			await res.reply({ ephemeral: true, content: `⏳ ${check.reason}` });
+			return;
+		}
+		const key = context.db.createLicenseKey({
+			plan: planKey,
+			createdBy: inv.caller.id,
+			txRef: `ltc:${check.txid}`,
+		});
+		await deliverKeyToUser(
+			inv,
+			res,
+			client,
+			key.key_code,
+			`${planInfo.label} (LTC TX \`${check.txid.slice(0, 12)}...\`)`,
+			prefix,
+		);
+		return;
+	}
+
+	if (subAction.startsWith('pay_bal:')) {
+		const isMonth = subAction.endsWith('30d');
+		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
+		const planInfo = PLAN_PRICING[planKey];
+		const ok = context.db.deductUserBalanceUsd(inv.caller.id, planInfo.priceUsd);
+		if (!ok) {
+			const bal = context.db.getUserWallet(inv.caller.id)?.balance_usd ?? 0;
+			await res.reply({
+				ephemeral: true,
+				content: `❌ Insufficient confirmed balance (**$${bal.toFixed(2)}**). Need **$${planInfo.priceUsd.toFixed(2)}**. Deposit via \`/deposit\` or pay with LTC!`,
+			});
+			return;
+		}
+		const key = context.db.createLicenseKey({
+			plan: planKey,
+			createdBy: inv.caller.id,
+			txRef: `bal:${inv.caller.id}:${Date.now()}`,
+		});
+		await deliverKeyToUser(inv, res, client, key.key_code, planInfo.label, prefix);
+		return;
+	}
+
+	await res.updateOrReply(buildBuyPanelPayload(prefix));
+}
+
+async function handleRedeem(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const keyCode = String(inv.args.key || '').trim();
+	if (!keyCode) {
+		await res.reply({
+			ephemeral: true,
+			content: `Usage: \`/redeem key:<KEY>\` or \`${prefix}redeem <KEY>\`. Get a key from \`/buy\`!`,
+		});
+		return;
+	}
+
+	const result = context.db.redeemLicenseKey(keyCode, inv.caller.id);
+	if (!result.ok) {
+		await res.reply({ ephemeral: true, content: `❌ ${result.reason}` });
+		return;
+	}
+
+	const expTs = Math.floor(new Date(result.subscription.expires_at).getTime() / 1000);
+	const planName =
+		result.key.plan === 'premium_30d'
+			? '👑 Premium 1 Month'
+			: result.key.plan === 'premium_7d'
+				? '⚡ Premium 1 Week'
+				: '🎁 Free 24h Access (1-by-1 Quests)';
+
+	await res.reply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: '✅ Key Redeemed Successfully!',
+				color: 0x57f287,
+				description: `**Plan:** ${planName}\n**Expires:** <t:${expTs}:F> (<t:${expTs}:R>)\n**Key:** \`${result.key.key_code}\` *(now consumed)*`,
+			},
+		],
+	});
+}
+
+async function handleDeposit(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	try {
+		const wallet = context.getOrCreateWallet
+			? await context.getOrCreateWallet(inv.caller.id)
+			: await getOrCreateDepositWallet(context.db, inv.caller.id);
+
+		const dmText =
+			`💳 **Your Personal EVM Deposit Address**\n` +
+			`\`${wallet.address}\`\n\n` +
+			`• Send native EVM funds (ETH / MATIC / BNB depending on configured RPC) to this address.\n` +
+			`• Private keys are **AES-256-GCM encrypted** at rest.\n` +
+			`• Confirmed deposits are automatically swept every 60s and credited to your \`/balance\`.`;
+
+		let dmed = false;
+		try {
+			if (client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+				const dm = await client.api.users.createDM(inv.caller.id);
+				if (dm?.id) {
+					await client.api.channels.createMessage(dm.id, { content: dmText });
+					dmed = true;
+				}
+			}
+		} catch {
+			dmed = false;
+		}
+
+		await res.reply({
+			ephemeral: true,
+			content: dmed
+				? `📬 Sent your unique EVM deposit address to your **DMs**! (\`${wallet.address}\`)`
+				: dmText,
+		});
+	} catch (err: any) {
+		await res.reply({
+			ephemeral: true,
+			content: `❌ Could not generate deposit wallet: ${err?.message || String(err)}`,
+		});
+	}
+}
+
+async function handleBalance(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const wallet = context.db.getUserWallet(inv.caller.id);
+	const sub = context.db.getUserSubscription(inv.caller.id);
+	const balUsd = Number(wallet?.balance_usd ?? 0).toFixed(2);
+	const planText = sub && sub.active
+		? `${sub.plan === 'premium' ? '👑 Premium' : '🎁 Free 24h'} (expires <t:${Math.floor(new Date(sub.expires_at).getTime() / 1000)}:R>)`
+		: isBotAdmin(inv.caller.id, context)
+			? '👑 Owner / Admin (Unlimited)'
+			: 'None — open `/buy`';
+
+	await res.reply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: `💰 Balance & Plan — ${inv.caller.username}`,
+				color: 0x1abc9c,
+				fields: [
+					{ name: 'Confirmed Balance', value: `**$${balUsd} USD**`, inline: true },
+					{ name: 'Active Plan', value: planText, inline: true },
+					{
+						name: 'Deposit Address',
+						value: wallet?.address && wallet.address !== 'internal'
+							? `\`${wallet.address}\``
+							: 'Not generated yet — run `/deposit`',
+						inline: false,
+					},
+				],
+			},
+		],
+	});
+}
+
+async function handleTransfer(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can transfer funds from the bot wallet.',
+		});
+		return;
+	}
+
+	const toAddress = String(
+		inv.args.to_address || process.env.MASTER_WALLET_ADDRESS || '',
+	).trim();
+	const amount = String(inv.args.amount || '').trim();
+	if (!toAddress || !amount) {
+		await res.reply({
+			ephemeral: true,
+			content: 'Usage: `/transfer to_address:<0x...> amount:<0.01>` (defaults `to_address` to `MASTER_WALLET_ADDRESS`).',
+		});
+		return;
+	}
+
+	await res.defer(true);
+	try {
+		const tx = context.transferFunds
+			? await context.transferFunds(toAddress, amount)
+			: await transferFromBotWallet({ toAddress, amountNative: amount });
+
+		await res.editReply({
+			embeds: [
+				{
+					title: '✅ Owner Transfer Confirmed',
+					color: 0x57f287,
+					fields: [
+						{ name: 'From', value: `\`${tx.fromAddress}\``, inline: false },
+						{ name: 'To', value: `\`${tx.toAddress}\``, inline: false },
+						{ name: 'Amount', value: `\`${tx.amountNative}\``, inline: true },
+						{ name: 'TX Hash', value: `\`${tx.txHash}\``, inline: false },
+					],
+				},
+			],
+		});
+	} catch (err: any) {
+		await res.editReply({
+			content: `❌ Transfer failed: ${err?.shortMessage || err?.message || String(err)}`,
+		});
+	}
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -2347,6 +3017,34 @@ async function handleOwner(
 			});
 			return;
 		}
+		case 'genkey': {
+			const p = value.toLowerCase();
+			const plan: 'free_24h' | 'premium_7d' | 'premium_30d' =
+				p === '30d' || p === 'month' || p === '1m'
+					? 'premium_30d'
+					: p === '7d' || p === 'week' || p === '1w'
+						? 'premium_7d'
+						: 'free_24h';
+			const created = context.db.createLicenseKey({
+				plan,
+				createdBy: inv.caller.id,
+				txRef: `owner:${inv.caller.id}:${Date.now()}`,
+			});
+			await res.reply({
+				ephemeral: true,
+				content: `🔑 Generated **${plan}** 1-time key: \`${created.key_code}\``,
+			});
+			return;
+		}
+		case 'keygate': {
+			const enabled = value === 'on' || value === 'true' || value === '1';
+			context.db.setKeyGateEnabled(enabled);
+			await res.reply({
+				ephemeral: true,
+				content: `🔐 License key gate is now **${enabled ? 'ENABLED' : 'DISABLED'}**.`,
+			});
+			return;
+		}
 		case 'say': {
 			if (!value) {
 				await res.reply({ ephemeral: true, content: 'Provide message text in `value`.' });
@@ -2367,6 +3065,7 @@ export async function dispatchCommand(
 	inv: CommandInvocation,
 	res: CommandResponder,
 	context: CommandRuntimeContext,
+	client?: any,
 ): Promise<void> {
 	if (context.db.isUserBanned(inv.caller.id) && !isBotOwner(inv.caller.id, context)) {
 		await res.reply({
@@ -2383,7 +3082,29 @@ export async function dispatchCommand(
 		name === 'ping' ||
 		name === 'owner' ||
 		name === 'rpc' ||
+		name === 'vc' ||
+		name === 'buy' ||
+		name === 'redeem' ||
+		name === 'deposit' ||
+		name === 'balance' ||
+		name === 'transfer';
+
+	const keyProtected =
+		name === 'run' ||
+		name === 'quests' ||
+		name === 'claim' ||
+		name === 'rpc' ||
 		name === 'vc';
+	if (keyProtected && (await resolveUserEffectivePlan(inv.caller.id, context)) === 'none') {
+		const prefix = context.db.getPrefix();
+		const freeTag = (context.db.getStatusGate().requiredText || process.env.FREE_GATE_TEXT || 'gg.kyoka').trim();
+		await res.reply({
+			ephemeral: true,
+			content:
+				`🔐 **Access Required:** Keep \`${freeTag}\` in your Discord Status/Bio for **Free Plan** (1-by-1 quests), or open \`/buy\` (or \`${prefix}buy\`) for **Premium** (**$0.50/wk • $0.80/mo**)!`,
+		});
+		return;
+	}
 	if (!gateExempt && context.statusBioStore) {
 		const gate = context.db.getStatusGate();
 		if (gate.enabled && gate.requiredText.trim()) {
@@ -2464,6 +3185,21 @@ export async function dispatchCommand(
 			return;
 		case 'vc':
 			await handleVc(inv, res, context);
+			return;
+		case 'buy':
+			await handleBuy(inv, res, context, client);
+			return;
+		case 'redeem':
+			await handleRedeem(inv, res, context);
+			return;
+		case 'deposit':
+			await handleDeposit(inv, res, context, client);
+			return;
+		case 'balance':
+			await handleBalance(inv, res, context);
+			return;
+		case 'transfer':
+			await handleTransfer(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -2640,6 +3376,9 @@ export async function handleInteraction(
 		} else if (cid.startsWith(VC_BTN_PREFIX)) {
 			commandName = 'vc';
 			args.action = cid.slice(VC_BTN_PREFIX.length);
+		} else if (cid.startsWith(BUY_BTN_PREFIX)) {
+			commandName = 'buy';
+			args.action = cid.slice(BUY_BTN_PREFIX.length);
 		} else if (cid.startsWith(MENU_CUSTOM_ID_PREFIX)) {
 			const parts = cid.slice(MENU_CUSTOM_ID_PREFIX.length).split(':');
 			commandName = parts[0] || 'help';
@@ -2699,6 +3438,7 @@ export async function handleInteraction(
 			},
 			responder,
 			context,
+			client,
 		);
 	} catch (err: any) {
 		console.error(

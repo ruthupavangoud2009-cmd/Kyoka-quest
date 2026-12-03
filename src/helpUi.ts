@@ -11,6 +11,7 @@ export const RPC_BTN_PREFIX = 'kyoka_rpc:';
 export type CommandCategory =
 	| 'Quests & Rewards'
 	| 'RPC & Presence'
+	| 'Store & Crypto'
 	| 'Account & Tokens'
 	| 'Utility & Status'
 	| 'Owner Only';
@@ -186,9 +187,55 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 		category: 'Owner Only',
 		usage: '/owner <action> [value] [extra]',
 		prefixUsage: '{prefix}owner <action> [value] (or {prefix}prefix, {prefix}interval, {prefix}runall)',
-		summary: 'Owner controls: prefix, interval, runall, blacklist, ban, sync',
+		summary: 'Owner controls: prefix, interval, runall, blacklist, ban, sync, genkey',
 		details:
-			'Control dynamic prefix, scan interval (0=pause, >=1m), excluded toggle, auto-claim, quest skips, user bans, co-owners, slash sync, and DB reset.',
+			'Control dynamic prefix, scan interval (0=pause, >=1m), excluded toggle, auto-claim, quest skips, user bans, co-owners, slash sync, keygen, and DB reset.',
+		ownerOnly: true,
+	},
+	{
+		name: 'buy',
+		category: 'Store & Crypto',
+		usage: '/buy',
+		prefixUsage: '{prefix}buy',
+		summary: 'Store panel: Free Plan (status/invite) OR Premium ($0.50/wk • $0.80/mo)',
+		details:
+			'Choose Free Access (complete status/bio or invite task for a 24h 1-by-1 key) or Premium (pay via Litecoin LTC or /balance for 1 week / 1 month full access).',
+	},
+	{
+		name: 'redeem',
+		category: 'Store & Crypto',
+		usage: '/redeem <key>',
+		prefixUsage: '{prefix}redeem <key>',
+		summary: 'Redeem a 1-time Free 24h or Premium license key',
+		details:
+			'Activates your 1-time license key from /buy immediately and unlocks quests, RPC, and Voice Channel streaming.',
+	},
+	{
+		name: 'deposit',
+		category: 'Store & Crypto',
+		usage: '/deposit',
+		prefixUsage: '{prefix}deposit',
+		summary: 'Generate your unique EVM deposit address (sent privately via DM)',
+		details:
+			'Creates an AES-256-GCM encrypted EVM deposit wallet for you. Confirmed deposits are swept automatically every 60s and credited to your /balance.',
+	},
+	{
+		name: 'balance',
+		category: 'Store & Crypto',
+		usage: '/balance',
+		prefixUsage: '{prefix}balance',
+		summary: 'Check your confirmed internal balance, deposit address & active plan',
+		details:
+			'Displays your confirmed swept crypto balance (USD & native), deposit wallet address, and active Free/Premium subscription expiry.',
+	},
+	{
+		name: 'transfer',
+		category: 'Owner Only',
+		usage: '/transfer <to_address> <amount>',
+		prefixUsage: '{prefix}transfer <to_address> <amount>',
+		summary: 'Owner-only: transfer native funds from the bot wallet to your address',
+		details:
+			'Restricted strictly to Bot Owner. Signs and broadcasts an on-chain native transfer from the configured master/bot wallet.',
 		ownerOnly: true,
 	},
 ];
@@ -222,10 +269,18 @@ export const HELP_MODULES: Record<string, ModuleMeta> = {
 	rpc: {
 		key: 'rpc',
 		category: 'RPC & Presence',
-		label: 'RPC & Presence',
+		label: 'RPC & VC Studio',
 		emoji: '🎮',
 		color: 0x9b59b6,
-		tagline: 'Minecraft, GTA6 Troll, Dota 2, Spotify & Twitch Rich Presence',
+		tagline: 'GTA6, Minecraft, Spotify, Twitch RPC & 24/7 VC Live Stream',
+	},
+	buy: {
+		key: 'buy',
+		category: 'Store & Crypto',
+		label: 'Store & Crypto',
+		emoji: '💎',
+		color: 0xe67e22,
+		tagline: 'Free (Status/Invite), Premium LTC ($0.50/$0.80), /deposit & /balance',
 	},
 	account: {
 		key: 'account',
@@ -363,6 +418,7 @@ export function buildModuleHelpEmbed(params: {
 	configuredAccounts: number;
 	intervalMinutes: number;
 	rpcConfig: RpcConfig;
+	pingMs?: number;
 }): Record<string, any> {
 	const mod = HELP_MODULES[params.tabKey] || HELP_MODULES.overview;
 	const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${params.applicationId}&permissions=2147534848&scope=bot%20applications.commands`;
@@ -372,29 +428,26 @@ export function buildModuleHelpEmbed(params: {
 
 	if (mod.key === 'overview') {
 		return {
-			title: `⚡ Kyoka Quest — Command Hub (${COMMAND_DOCS.length} Commands)`,
+			title: `⚡ Kyoka Quest — Hub (${COMMAND_DOCS.length} Commands)`,
 			color: mod.color,
 			description:
-				`┏ **Dual Input:** Slash (\`/\`) **&** Prefix (\`${params.prefix}\` or \`@mention\`)\n` +
-				`┣ **Status:** ${params.runtime.discordConnected ? '🟢 Online 24/7' : '🔴 Reconnecting'} • **Active Quests:** ${activeRunning} • **Accounts:** ${params.configuredAccounts}\n` +
+				`┏ **Creator:** <@1505515188991033409> • **Ping:** ${params.pingMs ?? 1}ms • **Stored Tokens:** ${params.configuredAccounts}\n` +
+				`┣ **Dual Input:** Slash (\`/\`) **&** Prefix (\`${params.prefix}\` or \`@mention\`) • **Active Quests:** ${activeRunning}\n` +
 				`┗ **RPC:** ${describeRpcConfig(params.rpcConfig)}`,
 			fields: [
-				{
-					name: '🧭 3-Step Guided Setup',
-					value: [
-						`**1.** Open \`/welcome\` or link your token privately with \`/link\` (\`${params.prefix}link\` in DM)`,
-						`**2.** Pick individual quests or **Run All** in \`/welcome\` / \`/quests\` + watch \`/countdown\``,
-						`**3.** Open \`/rpc\` *(Owner/Admin)* to pick **Minecraft, GTA6 Troll, Spotify, or Twitch** from the dropdown!`,
-					].join('\n'),
-				},
 				{
 					name: '🎯 Quests & Rewards',
 					value: '`/welcome` • `/quests` • `/run` • `/claim` • `/countdown` • `/quest-info`',
 					inline: true,
 				},
 				{
-					name: '🎮 RPC & Status',
-					value: '`/rpc` *(Dropdown + Modal)* • `/status` *(Online/DND/Idle/Text)*',
+					name: '🎮 RPC & VC Stream',
+					value: '`/rpc` *(Your Profile)* • `/vc` *(Join + Stream)* • `/status` *(Bot)*',
+					inline: true,
+				},
+				{
+					name: '💎 Store & Crypto',
+					value: '`/buy` *(Free/LTC)* • `/redeem` • `/deposit` • `/balance` • `/transfer`',
 					inline: true,
 				},
 				{
@@ -404,7 +457,7 @@ export function buildModuleHelpEmbed(params: {
 				},
 				{
 					name: '👑 Owner Admin Controls',
-					value: `\`/owner\` • \`/script\` *(Private)* • \`${params.prefix}prefix\` • \`${params.prefix}interval\` • \`${params.prefix}runall\` • \`${params.prefix}sync\``,
+					value: `\`/owner\` • \`/script\` *(Private)* • \`${params.prefix}prefix\` • \`${params.prefix}genkey\` • \`${params.prefix}transfer\``,
 					inline: false,
 				},
 				{
@@ -414,7 +467,7 @@ export function buildModuleHelpEmbed(params: {
 				},
 			],
 			footer: {
-				text: `Select any module from the dropdown menu below • Interval: ${params.intervalMinutes}m`,
+				text: `Select any module from the dropdown below • Interval: ${params.intervalMinutes}m`,
 			},
 		};
 	}

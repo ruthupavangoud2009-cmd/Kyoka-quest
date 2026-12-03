@@ -27,6 +27,7 @@ import {
 import { type RpcConfig, applyGatewayPresence } from './src/rpc';
 import { startKyokaServer, type ServerRuntimeStatus } from './src/server';
 import { type VcConfig, applyGatewayVoiceState } from './src/voice';
+import { startCryptoSweeperLoop } from './src/crypto';
 
 const BOT_NAME = 'Kyoka Quest';
 
@@ -579,6 +580,17 @@ async function main() {
 						);
 					});
 				}
+				startCryptoSweeperLoop(db, {
+					intervalMs: 60_000,
+					onSweepLog: async (msg) => {
+						const logChan = (process.env.CRYPTO_LOG_CHANNEL_ID || '').trim();
+						if (logChan && activeClient?.accountMode === 'bot') {
+							await (activeClient.api as any).channels.createMessage(logChan, {
+								content: msg,
+							});
+						}
+					},
+				});
 			}
 
 			const intervalMinutes = db.getCheckIntervalMinutes();

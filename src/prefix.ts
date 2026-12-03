@@ -87,6 +87,8 @@ function buildArgsForCommand(
 			'unskip',
 			'accounts',
 			'checkuser',
+			'genkey',
+			'keygate',
 		].includes(command)
 	) {
 		return {
@@ -261,6 +263,26 @@ function buildArgsForCommand(
 			}
 			if (!args.extra && positional[2]) args.extra = positional[2];
 			return { commandName: 'owner', args };
+		case 'buy':
+		case 'shop':
+		case 'store':
+			if (positional[0]) args.plan = positional[0];
+			return { commandName: 'buy', args };
+		case 'redeem':
+		case 'key':
+			if (!args.key && positional[0]) args.key = positional[0];
+			return { commandName: 'redeem', args };
+		case 'deposit':
+		case 'dep':
+			return { commandName: 'deposit', args };
+		case 'balance':
+		case 'bal':
+		case 'wallet':
+			return { commandName: 'balance', args };
+		case 'transfer':
+			if (!args.to_address && positional[0]) args.to_address = positional[0];
+			if (!args.amount && positional[1]) args.amount = positional[1];
+			return { commandName: 'transfer', args };
 		default:
 			return { commandName: command, args };
 	}
@@ -407,7 +429,7 @@ export async function handlePrefixMessage(
 	};
 
 	try {
-		await dispatchCommand(invocation, responder, context);
+		await dispatchCommand(invocation, responder, context, client);
 	} catch (err: any) {
 		console.error(
 			`[Kyoka Quest] Prefix command ${prefix}${commandName} error:`,
