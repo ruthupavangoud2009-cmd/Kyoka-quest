@@ -374,7 +374,7 @@ export interface CommandRuntimeContext {
 		db: KyokaDatabase,
 	) => Promise<QuestClaimOutcome>;
 	isRunActive: (userId: string) => boolean;
-	applyRpc: (config: RpcConfig) => Promise<void>;
+	applyRpc: (config: RpcConfig, userId?: string) => Promise<void>;
 	statusBioStore?: UserStatusBioStore;
 	getBotToken?: () => string;
 	syncCommands?: () => Promise<string[]>;
@@ -1561,19 +1561,41 @@ async function handleRpc(
 	res: CommandResponder,
 	context: CommandRuntimeContext,
 ): Promise<void> {
-	if (!isBotAdmin(inv.caller.id, context)) {
+	const callerIsAdmin = isBotAdmin(inv.caller.id, context);
+	const requestedTarget =
+		inv.args.target === 'bot' || inv.args.target === 'user'
+			? (inv.args.target as 'bot' | 'user')
+			: undefined;
+
+	if (requestedTarget === 'bot' && !callerIsAdmin) {
 		await res.reply({
 			ephemeral: true,
-			content: '👑 Owner & Bot Admin only: ask an owner to grant you Bot Admin via `/owner action:botadmin`.',
+			content:
+				'👑 Only Bot Owner and Bot Admins can change the **Bot** status/RPC. Your `/rpc` updates **your own** linked Discord account!',
 		});
 		return;
 	}
 
 	const prefix = context.db.getPrefix();
-	const current = context.db.getRpcConfig();
-	const hasAnyArg = Object.values(inv.args).some(
-		(v) => v !== undefined && v !== '' && v !== false,
-	);
+	const effectiveTarget: 'bot' | 'user' =
+		requestedTarget ?? (callerIsAdmin ? 'bot' : 'user');
+	const savedUserRpc = context.db.getUserRpcConfig(inv.caller.id);
+	const current: RpcConfig =
+		effectiveTarget === 'user'
+			? savedUserRpc || {
+					enabled: false,
+					mode: 'off',
+					status: 'online',
+					target: 'user',
+					name: 'Kyoka Quest',
+				}
+			: { ...context.db.getRpcConfig(), target: 'bot' };
+
+	const hasAnyArg = Object.keys(inv.args).some((k) => {
+		if (k === 'target') return false;
+		const v = inv.args[k];
+		return v !== undefined && v !== '' && v !== false;
+	});
 
 	// Guided UI when invoked cleanly with no arguments
 	if (!hasAnyArg && inv.source !== 'modal') {
@@ -1755,10 +1777,24 @@ async function handleRpc(
 		}
 	}
 
-	context.db.setRpcConfig(next);
-	context.runtime.rpcConfig = next;
+	next.target = effectiveTarget;
+	if (effectiveTarget === 'user') {
+		const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
+		if (!tokenInfo) {
+			await res.reply({
+				ephemeral: true,
+				content: `🔗 Link your Discord User token first using \`/link\` (or DM me \`${prefix}link <token>\`) so I can display Rich Presence on **your** Discord profile!`,
+			});
+			return;
+		}
+		context.db.setUserRpcConfig(inv.caller.id, next);
+	} else {
+		context.db.setRpcConfig(next);
+		context.runtime.rpcConfig = next;
+	}
+
 	try {
-		await context.applyRpc(next);
+		await context.applyRpc(next, inv.caller.id);
 	} catch (err: any) {
 		await res.reply({
 			ephemeral: true,
@@ -1768,7 +1804,13 @@ async function handleRpc(
 	}
 
 	await res.updateOrReply(
-		buildRpcStudioPayload(next, prefix, '✅ Live Rich Presence updated and saved!'),
+		buildRpcStudioPayload(
+			next,
+			prefix,
+			effectiveTarget === 'user'
+				? `✅ Live Rich Presence updated on **your Discord profile** (<@${inv.caller.id}>)!`
+				: '✅ Live Rich Presence updated on **the Bot profile**!',
+		),
 	);
 }
 
@@ -2186,7 +2228,7 @@ export async function dispatchCommand(
 			return;
 		case 'status': {
 			const val = String(inv.args.value || '').trim();
-			const nextArgs: Record<string, any> = {};
+			const nextArgs: Record<string, any> = { target: 'bot' };
 			if (normalizeOnlineStatus(val)) {
 				nextArgs.status = val;
 				if (!context.db.getRpcConfig().enabled) {

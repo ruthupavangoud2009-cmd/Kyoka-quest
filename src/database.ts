@@ -722,6 +722,38 @@ export class KyokaDatabase {
 		);
 	}
 
+	getUserRpcConfig(discordUserId: string): RpcConfig | null {
+		const raw = this.getSetting(`user_rpc:${discordUserId}`);
+		if (!raw) return null;
+		try {
+			return { ...defaultRpcConfig(), ...JSON.parse(raw), target: 'user' };
+		} catch {
+			return null;
+		}
+	}
+
+	setUserRpcConfig(discordUserId: string, config: RpcConfig): void {
+		this.setSetting(
+			`user_rpc:${discordUserId}`,
+			JSON.stringify({
+				...config,
+				target: 'user',
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+	}
+
+	listUserRpcConfigs(): { discordUserId: string; config: RpcConfig }[] {
+		const out: { discordUserId: string; config: RpcConfig }[] = [];
+		for (const u of this.listUserConfigs()) {
+			const cfg = this.getUserRpcConfig(u.discord_user_id);
+			if (cfg && cfg.enabled && cfg.mode !== 'off') {
+				out.push({ discordUserId: u.discord_user_id, config: cfg });
+			}
+		}
+		return out;
+	}
+
 	private getJsonListSetting(key: string): string[] {
 		return safeParseArray(this.getSetting(key));
 	}

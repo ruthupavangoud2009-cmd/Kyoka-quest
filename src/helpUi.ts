@@ -103,11 +103,11 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 		name: 'rpc',
 		category: 'RPC & Presence',
 		usage: '/rpc [preset|mode|name|...]',
-		prefixUsage: '{prefix}rpc [preset <name>|game|spotify|twitch|off|desktop]',
-		summary: 'Rich Presence Studio (Minecraft, GTA6 Troll, Spotify, Twitch)',
+		prefixUsage: '{prefix}rpc [preset <name>|game|spotify|twitch|off]',
+		summary: 'Rich Presence Studio for your linked account (GTA6, Minecraft, Spotify, Twitch)',
 		details:
-			'Launch with no args for 1-click presets + Custom Modal Builder, export Desktop IPC JS with buttons, or set live Bot/User Gateway RPC.',
-		ownerOnly: true,
+			'Applies Rich Presence directly to YOUR linked Discord account (/link). Bot Owner & Bot Admins can also pass target:bot to change the bot profile.',
+		ownerOnly: false,
 	},
 	{
 		name: 'link',

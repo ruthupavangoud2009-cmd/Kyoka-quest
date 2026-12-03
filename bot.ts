@@ -177,43 +177,57 @@ async function main() {
 	const web = runOnce ? null : startKyokaServer(db, runtime);
 	const statusBioStore = new UserStatusBioStore();
 	let activeClient: ClientQuest | null = null;
-	let userRpcClient: ClientQuest | null = null;
+	const userRpcClients = new Map<string, ClientQuest>();
 	let activeOwnerIds: string[] = [];
 	let shuttingDown = false;
 	let reconnectRequested = false;
 
-	const destroyUserRpcClient = async () => {
-		if (userRpcClient) {
+	const destroyUserRpcClient = async (targetUserId?: string) => {
+		if (targetUserId) {
+			const existing = userRpcClients.get(targetUserId);
+			if (existing) {
+				try {
+					await existing.destroy();
+				} catch {
+					// Ignore
+				}
+				userRpcClients.delete(targetUserId);
+			}
+			return;
+		}
+		for (const [uid, existing] of userRpcClients.entries()) {
 			try {
-				await userRpcClient.destroy();
+				await existing.destroy();
 			} catch {
 				// Ignore
 			}
-			userRpcClient = null;
+			userRpcClients.delete(uid);
 		}
 	};
 
-	const applyRpc = async (cfg: RpcConfig): Promise<void> => {
-		runtime.rpcConfig = cfg;
+	const applyRpc = async (cfg: RpcConfig, userId?: string): Promise<void> => {
 		if (!activeClient) return;
 
 		if (activeClient.accountMode === 'bot' && cfg.target === 'user') {
+			const key = userId || 'env_user';
 			if (!cfg.enabled || cfg.mode === 'off') {
-				await destroyUserRpcClient();
+				await destroyUserRpcClient(key);
 				return;
 			}
-			const userToken = collectCandidateUserTokens(db)[0];
+			const saved = userId ? db.getUserToken(userId)?.token : undefined;
+			const userToken = saved || getEnvUserToken();
 			if (!userToken) {
 				throw new Error(
-					'Target "user" RPC requires USER_TOKEN env or a /set-token account.',
+					'Link your Discord User token with /link (or *link in DM) first to run User RPC.',
 				);
 			}
-			if (!userRpcClient) {
+			let userClient = userRpcClients.get(key);
+			if (!userClient) {
 				const rpcAcc = await detectDiscordAccount(userToken);
 				if (rpcAcc.mode !== 'user') {
 					throw new Error('RPC user target token is not a user session.');
 				}
-				const client = new ClientQuest(userToken, {
+				userClient = new ClientQuest(userToken, {
 					mode: 'user',
 					authorizedPrivilegedIntents: 0,
 					requestedIntents: 0,
@@ -223,22 +237,22 @@ async function main() {
 						() => reject(new Error('Timed out connecting User RPC client.')),
 						45_000,
 					);
-					client.once(GatewayDispatchEvents.Ready, () => {
+					userClient!.once(GatewayDispatchEvents.Ready, () => {
 						clearTimeout(timer);
 						resolve();
 					});
-					client.connect().catch((err) => {
+					userClient!.connect().catch((err) => {
 						clearTimeout(timer);
 						reject(err);
 					});
 				});
-				userRpcClient = client;
+				userRpcClients.set(key, userClient);
 			}
-			await applyGatewayPresence(userRpcClient.websocketManager, cfg);
+			await applyGatewayPresence(userClient.websocketManager, cfg);
 			return;
 		}
 
-		await destroyUserRpcClient();
+		runtime.rpcConfig = cfg;
 		await applyGatewayPresence(activeClient.websocketManager, cfg);
 	};
 
@@ -484,8 +498,16 @@ async function main() {
 				if (savedRpc.enabled && savedRpc.mode !== 'off') {
 					await applyRpc(savedRpc).catch((rpcErr) => {
 						console.warn(
-							`[${BOT_NAME}] Could not restore saved RPC:`,
+							`[${BOT_NAME}] Could not restore saved Bot RPC:`,
 							rpcErr?.message || rpcErr,
+						);
+					});
+				}
+				for (const item of db.listUserRpcConfigs()) {
+					void applyRpc(item.config, item.discordUserId).catch((err) => {
+						console.warn(
+							`[${BOT_NAME}] Could not restore RPC for user ${item.discordUserId}:`,
+							err?.message || err,
 						);
 					});
 				}

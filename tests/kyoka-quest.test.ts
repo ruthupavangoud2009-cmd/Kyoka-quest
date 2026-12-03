@@ -530,8 +530,8 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 				details: ['✅ Claimed **Demo Quest**'],
 			}),
 			isRunActive: () => false,
-			applyRpc: async (cfg) => {
-				appliedRpcs.push(cfg);
+			applyRpc: async (cfg, userId) => {
+				appliedRpcs.push({ ...cfg, userId });
 			},
 		};
 
@@ -609,16 +609,27 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		assert.equal(replies.at(-1).payload.files[0].name, 'kyoka-quest-backup.json');
 		assert.equal(replies.at(-1).payload.flags, 64);
 
-		// Owner & Bot Admin RPC controls + Custom Modal + Desktop IPC script
+		// Regular linked user gets THEIR OWN User RPC (target: 'user'), cannot change Bot RPC/status
 		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }], 'u-caller'), context);
-		assert.ok(replies.at(-1).payload.content.includes('Owner & Bot Admin only'));
+		assert.equal(appliedRpcs.at(-1).target, 'user');
+		assert.equal(appliedRpcs.at(-1).userId, 'u-caller');
+		assert.equal(appliedRpcs.at(-1).preset, 'gta6_troll');
+		assert.equal(db.getUserRpcConfig('u-caller')?.preset, 'gta6_troll');
 
+		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }, { name: 'target', value: 'bot' }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Only Bot Owner and Bot Admins'));
+
+		await handleInteraction(mockClient, makeIx('status', [{ name: 'value', value: 'dnd' }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Only Bot Owner and Bot Admins'));
+
+		// Owner & Bot Admin can change Bot RPC/status
 		await handleInteraction(
 			mockClient,
 			makeIx('owner', [{ name: 'action', value: 'botadmin' }, { name: 'value', value: 'add' }, { name: 'extra', value: 'admin-9' }], 'owner-1'),
 			context,
 		);
 		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }], 'admin-9'), context);
+		assert.equal(appliedRpcs.at(-1).target, 'bot');
 		assert.equal(appliedRpcs.at(-1).preset, 'gta6_troll');
 
 		const gtaPayload = await buildPresencePayload(buildPresetRpcConfig('gta6_troll', { target: 'user' })!);
