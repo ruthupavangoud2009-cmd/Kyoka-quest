@@ -17,6 +17,12 @@ services:
         value: ./data
       - key: TOKEN
         sync: false
+      - key: USER_TOKEN
+        sync: false
+      - key: GUILD_ID
+        sync: false
+      - key: OWNER_ID
+        sync: false
       - key: WEBHOOK_URL
         sync: false
       - key: RENDER_EXTERNAL_URL

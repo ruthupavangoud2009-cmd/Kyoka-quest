@@ -7,6 +7,7 @@ import type {
 	QuestTaskConfigType,
 } from './interface';
 import { Quest } from './quest';
+import { IGNORED_PROMO_QUEST_IDS } from './questCatalog';
 import { Utils } from './utils';
 import { buildConnector, Client } from 'undici';
 
@@ -115,7 +116,10 @@ export class QuestManager implements Iterable<Quest> {
 
 	filterQuestsValidToDo() {
 		return this.list().filter(
-			(quest) => !quest.isCompleted() && !quest.isExpired(),
+			(quest) =>
+				!IGNORED_PROMO_QUEST_IDS.has(quest.id) &&
+				!quest.isCompleted() &&
+				!quest.isExpired(),
 		);
 	}
 
@@ -267,11 +271,20 @@ export class QuestManager implements Iterable<Quest> {
 		}
 	}
 
-	async doingQuest(quest: Quest) {
+	async doingQuest(
+		quest: Quest,
+		onProgress?: (update: {
+			doneSeconds: number;
+			totalSeconds: number;
+			completed?: boolean;
+		}) => void,
+	) {
 		const questName = quest.config.messages.quest_name;
+		const taskConfig =
+			quest.config.task_config_v2 || (quest.config as any).task_config || { tasks: {} };
 		const isAndroid =
-			Boolean(quest.config.task_config_v2.tasks.WATCH_VIDEO_ON_MOBILE) &&
-			!Boolean(quest.config.task_config_v2.tasks.WATCH_VIDEO);
+			Boolean(taskConfig.tasks?.WATCH_VIDEO_ON_MOBILE) &&
+			!Boolean(taskConfig.tasks?.WATCH_VIDEO);
 		if (!quest.isEnrolledQuest()) {
 			console.log(
 				`Enrolling in quest "${questName}" (${isAndroid ? 'Android' : 'Desktop'} version)...`,
@@ -289,7 +302,6 @@ export class QuestManager implements Iterable<Quest> {
 			console.log(`Already enrolled in quest "${questName}".`);
 		}
 		const applicationName = quest.config.application.name;
-		const taskConfig = quest.config.task_config_v2;
 		const taskName = [
 			'WATCH_VIDEO',
 			'PLAY_ON_DESKTOP',
@@ -300,10 +312,19 @@ export class QuestManager implements Iterable<Quest> {
 			'WATCH_VIDEO_ON_MOBILE',
 			'ACHIEVEMENT_IN_ACTIVITY',
 		].find(
-			(x) => taskConfig.tasks[x as QuestTaskConfigType] != null,
-		) as QuestTaskConfigType;
+			(x) => taskConfig.tasks?.[x as QuestTaskConfigType] != null,
+		) as QuestTaskConfigType | undefined;
+		if (!taskName || !taskConfig.tasks?.[taskName]) {
+			console.log(
+				'Unknown quest type. Use the discord desktop app to complete the',
+				questName,
+				'quest!',
+			);
+			return;
+		}
 		const secondsNeeded = taskConfig.tasks[taskName].target;
 		let secondsDone = quest.userStatus?.progress?.[taskName]?.value ?? 0;
+		onProgress?.({ doneSeconds: secondsDone, totalSeconds: secondsNeeded });
 		switch (taskName) {
 			case 'WATCH_VIDEO':
 			case 'WATCH_VIDEO_ON_MOBILE': {
@@ -312,6 +333,7 @@ export class QuestManager implements Iterable<Quest> {
 					questName,
 					secondsNeeded,
 					secondsDone,
+					onProgress,
 				);
 				break;
 			}
@@ -324,6 +346,7 @@ export class QuestManager implements Iterable<Quest> {
 					secondsNeeded,
 					taskName,
 					applicationName,
+					onProgress,
 				);
 				break;
 			}
@@ -334,6 +357,7 @@ export class QuestManager implements Iterable<Quest> {
 					secondsNeeded,
 					taskName,
 					applicationName,
+					onProgress,
 				);
 				break;
 			}
@@ -363,6 +387,11 @@ export class QuestManager implements Iterable<Quest> {
 		questName: string,
 		secondsNeeded: number,
 		secondsDone: number,
+		onProgress?: (update: {
+			doneSeconds: number;
+			totalSeconds: number;
+			completed?: boolean;
+		}) => void,
 	) {
 		const maxFuture = 10,
 			speed = 7,
@@ -391,6 +420,14 @@ export class QuestManager implements Iterable<Quest> {
 					)) as any;
 					completed = res.completed_at != null;
 					secondsDone = Math.min(secondsNeeded, timestamp);
+					if (res?.user_id || res?.completed_at) {
+						quest.updateUserStatus(res);
+					}
+					onProgress?.({
+						doneSeconds: secondsDone,
+						totalSeconds: secondsNeeded,
+						completed,
+					});
 				}
 
 				if (timestamp >= secondsNeeded) {
@@ -399,13 +436,21 @@ export class QuestManager implements Iterable<Quest> {
 				await this.timeout(interval * 1000);
 			}
 			if (!completed) {
-				await this.client.rest.post(
+				const finalRes = (await this.client.rest.post(
 					`/quests/${quest.id}/video-progress`,
 					{
 						body: { timestamp: secondsNeeded },
 					},
-				);
+				)) as any;
+				if (finalRes?.user_id || finalRes?.completed_at) {
+					quest.updateUserStatus(finalRes);
+				}
 			}
+			onProgress?.({
+				doneSeconds: secondsNeeded,
+				totalSeconds: secondsNeeded,
+				completed: true,
+			});
 			console.log(`Quest "${questName}" completed!`);
 			this.client.emitQuestCompleted(quest.id);
 		};
@@ -418,11 +463,21 @@ export class QuestManager implements Iterable<Quest> {
 		secondsNeeded: number,
 		taskName: string,
 		applicationName: string,
+		onProgress?: (update: {
+			doneSeconds: number;
+			totalSeconds: number;
+			completed?: boolean;
+		}) => void,
 	) {
 		const interval = 20;
 		while (!quest.isCompleted()) {
 			const secondsDone =
 				(quest.userStatus?.progress?.[taskName]?.value as number) || 0;
+			onProgress?.({
+				doneSeconds: secondsDone,
+				totalSeconds: secondsNeeded,
+				completed: false,
+			});
 			const res = await this.client.rest.post(
 				`/quests/${quest.id}/heartbeat`,
 				{
@@ -433,11 +488,20 @@ export class QuestManager implements Iterable<Quest> {
 				},
 			);
 			quest.updateUserStatus(res as any);
+			const updatedDone =
+				(quest.userStatus?.progress?.[taskName]?.value as number) ||
+				secondsDone;
+			onProgress?.({
+				doneSeconds: updatedDone,
+				totalSeconds: secondsNeeded,
+				completed: quest.isCompleted(),
+			});
 			console.log(
 				`Spoofed your game to ${applicationName}. Wait for ${Math.ceil(
-					(secondsNeeded - secondsDone) / 60,
+					(secondsNeeded - updatedDone) / 60,
 				)} more minute(s).`,
 			);
+			if (quest.isCompleted()) break;
 			await new Promise((resolve) =>
 				setTimeout(resolve, interval * 1000),
 			);
@@ -452,6 +516,11 @@ export class QuestManager implements Iterable<Quest> {
 			},
 		);
 		quest.updateUserStatus(res as any);
+		onProgress?.({
+			doneSeconds: secondsNeeded,
+			totalSeconds: secondsNeeded,
+			completed: true,
+		});
 		console.log(`Quest "${questName}" completed!`);
 		this.client.emitQuestCompleted(quest.id);
 	}
@@ -461,12 +530,22 @@ export class QuestManager implements Iterable<Quest> {
 		secondsNeeded: number,
 		taskName: string,
 		applicationName: string,
+		onProgress?: (update: {
+			doneSeconds: number;
+			totalSeconds: number;
+			completed?: boolean;
+		}) => void,
 	) {
 		const interval = 20;
 		const streamKey = 'call:1:1'; // Todo: call:channel_id:user_id | guild:guild_id:channel_id:user_id
 		while (!quest.isCompleted()) {
 			const secondsDone =
 				(quest.userStatus?.progress?.[taskName]?.value as number) || 0;
+			onProgress?.({
+				doneSeconds: secondsDone,
+				totalSeconds: secondsNeeded,
+				completed: false,
+			});
 			const res = await this.client.rest.post(
 				`/quests/${quest.id}/heartbeat`,
 				{
@@ -474,11 +553,20 @@ export class QuestManager implements Iterable<Quest> {
 				},
 			);
 			quest.updateUserStatus(res as any);
+			const updatedDone =
+				(quest.userStatus?.progress?.[taskName]?.value as number) ||
+				secondsDone;
+			onProgress?.({
+				doneSeconds: updatedDone,
+				totalSeconds: secondsNeeded,
+				completed: quest.isCompleted(),
+			});
 			console.log(
 				`Spoofed your activity to ${applicationName}. Wait for ${Math.ceil(
-					(secondsNeeded - secondsDone) / 60,
+					(secondsNeeded - updatedDone) / 60,
 				)} more minute(s).`,
 			);
+			if (quest.isCompleted()) break;
 			await new Promise((resolve) =>
 				setTimeout(resolve, interval * 1000),
 			);
@@ -490,6 +578,11 @@ export class QuestManager implements Iterable<Quest> {
 			},
 		);
 		quest.updateUserStatus(res as any);
+		onProgress?.({
+			doneSeconds: secondsNeeded,
+			totalSeconds: secondsNeeded,
+			completed: true,
+		});
 		console.log(`Quest "${questName}" completed!`);
 		this.client.emitQuestCompleted(quest.id);
 	}

@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -25,11 +26,27 @@ export interface CycleLogRecord {
 	summary: string;
 }
 
+export interface UserConfigSummary {
+	discord_user_id: string;
+	discord_username: string | null;
+	auto_run: boolean;
+	updated_at: string;
+}
+
+interface StoredUserConfig {
+	discord_user_id: string;
+	token_enc: string;
+	discord_username: string | null;
+	auto_run: number;
+	updated_at: string;
+}
+
 export interface BotStats {
 	bot_name: string;
 	total_cycles: number;
 	total_quests_completed: number;
 	total_quests_failed: number;
+	configured_accounts: number;
 	last_user_id: string | null;
 	last_username: string | null;
 	last_cycle_at: string | null;
@@ -42,6 +59,41 @@ interface JsonStoreShape {
 	bot_state: Record<string, string>;
 	quests: Record<string, QuestRecord>;
 	cycle_logs: CycleLogRecord[];
+	user_configs: Record<string, StoredUserConfig>;
+}
+
+function deriveSecretKey(): Buffer {
+	const raw =
+		process.env.TOKEN_SECRET ||
+		process.env.TOKEN ||
+		process.env.DISCORD_TOKEN ||
+		'kyoka-quest-local-secret';
+	return crypto.createHash('sha256').update(raw).digest();
+}
+
+function encryptSecret(plain: string): string {
+	const iv = crypto.randomBytes(12);
+	const cipher = crypto.createCipheriv('aes-256-gcm', deriveSecretKey(), iv);
+	const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+	const tag = cipher.getAuthTag();
+	return `enc:v1:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+}
+
+function decryptSecret(payload: string): string | null {
+	if (!payload) return null;
+	if (!payload.startsWith('enc:v1:')) return payload;
+	const parts = payload.split(':');
+	if (parts.length !== 5) return null;
+	try {
+		const iv = Buffer.from(parts[2], 'base64');
+		const tag = Buffer.from(parts[3], 'base64');
+		const data = Buffer.from(parts[4], 'base64');
+		const decipher = crypto.createDecipheriv('aes-256-gcm', deriveSecretKey(), iv);
+		decipher.setAuthTag(tag);
+		return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+	} catch {
+		return null;
+	}
 }
 
 export class KyokaDatabase {
@@ -53,6 +105,7 @@ export class KyokaDatabase {
 		bot_state: {},
 		quests: {},
 		cycle_logs: [],
+		user_configs: {},
 	};
 
 	constructor(customPath?: string) {
@@ -96,6 +149,13 @@ export class KyokaDatabase {
 					status TEXT NOT NULL,
 					summary TEXT NOT NULL
 				);
+				CREATE TABLE IF NOT EXISTS user_configs (
+					discord_user_id TEXT PRIMARY KEY,
+					token_enc TEXT NOT NULL,
+					discord_username TEXT,
+					auto_run INTEGER NOT NULL DEFAULT 1,
+					updated_at TEXT NOT NULL
+				);
 			`);
 			this.engine = 'sqlite';
 		} catch {
@@ -128,6 +188,7 @@ export class KyokaDatabase {
 					bot_state: parsed.bot_state || {},
 					quests: parsed.quests || {},
 					cycle_logs: Array.isArray(parsed.cycle_logs) ? parsed.cycle_logs : [],
+					user_configs: parsed.user_configs || {},
 				};
 			} catch {
 				// Keep default store if file corrupted
@@ -147,6 +208,7 @@ export class KyokaDatabase {
 				const stateRows = this.sqliteDb.prepare('SELECT key, value FROM bot_state').all() as { key: string; value: string }[];
 				const questRows = this.sqliteDb.prepare('SELECT * FROM quests').all() as any[];
 				const cycleRows = this.sqliteDb.prepare('SELECT * FROM cycle_logs ORDER BY id DESC LIMIT 50').all() as CycleLogRecord[];
+				const userRows = this.sqliteDb.prepare('SELECT * FROM user_configs').all() as StoredUserConfig[];
 				const stateMap: Record<string, string> = {};
 				for (const r of stateRows) stateMap[r.key] = r.value;
 				const questMap: Record<string, QuestRecord> = {};
@@ -156,7 +218,16 @@ export class KyokaDatabase {
 						task_types: safeParseArray(q.task_types),
 					};
 				}
-				this.saveJsonToDisk({ bot_state: stateMap, quests: questMap, cycle_logs: cycleRows });
+				const userMap: Record<string, StoredUserConfig> = {};
+				for (const u of userRows) {
+					userMap[u.discord_user_id] = u;
+				}
+				this.saveJsonToDisk({
+					bot_state: stateMap,
+					quests: questMap,
+					cycle_logs: cycleRows,
+					user_configs: userMap,
+				});
 			} else {
 				this.saveJsonToDisk(this.jsonData);
 			}
@@ -367,12 +438,105 @@ export class KyokaDatabase {
 		return this.jsonData.cycle_logs.slice(0, limit);
 	}
 
+	saveUserToken(
+		discordUserId: string,
+		plainToken: string,
+		discordUsername: string | null = null,
+		autoRun = true,
+	): void {
+		const now = new Date().toISOString();
+		const tokenEnc = encryptSecret(plainToken.trim());
+		const autoInt = autoRun ? 1 : 0;
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb
+				.prepare(
+					`INSERT INTO user_configs (discord_user_id, token_enc, discord_username, auto_run, updated_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT(discord_user_id) DO UPDATE SET
+						token_enc = excluded.token_enc,
+						discord_username = excluded.discord_username,
+						auto_run = excluded.auto_run,
+						updated_at = excluded.updated_at`,
+				)
+				.run(discordUserId, tokenEnc, discordUsername, autoInt, now);
+		} else {
+			this.jsonData.user_configs[discordUserId] = {
+				discord_user_id: discordUserId,
+				token_enc: tokenEnc,
+				discord_username: discordUsername,
+				auto_run: autoInt,
+				updated_at: now,
+			};
+		}
+		this.writeJsonSnapshot();
+	}
+
+	getUserToken(
+		discordUserId: string,
+	): { token: string; username: string | null; autoRun: boolean } | null {
+		let row: StoredUserConfig | undefined;
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			row = this.sqliteDb
+				.prepare('SELECT * FROM user_configs WHERE discord_user_id = ?')
+				.get(discordUserId) as StoredUserConfig | undefined;
+		} else {
+			row = this.jsonData.user_configs[discordUserId];
+		}
+		if (!row) return null;
+		const token = decryptSecret(row.token_enc);
+		if (!token) return null;
+		return {
+			token,
+			username: row.discord_username,
+			autoRun: Boolean(row.auto_run),
+		};
+	}
+
+	removeUserToken(discordUserId: string): boolean {
+		let existed = false;
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			const res = this.sqliteDb
+				.prepare('DELETE FROM user_configs WHERE discord_user_id = ?')
+				.run(discordUserId);
+			existed = Number(res.changes ?? 0) > 0;
+		} else if (this.jsonData.user_configs[discordUserId]) {
+			delete this.jsonData.user_configs[discordUserId];
+			existed = true;
+		}
+		if (existed) this.writeJsonSnapshot();
+		return existed;
+	}
+
+	listUserConfigs(): UserConfigSummary[] {
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			const rows = this.sqliteDb
+				.prepare(
+					'SELECT discord_user_id, discord_username, auto_run, updated_at FROM user_configs ORDER BY updated_at DESC',
+				)
+				.all() as any[];
+			return rows.map((r) => ({
+				discord_user_id: r.discord_user_id,
+				discord_username: r.discord_username ?? null,
+				auto_run: Boolean(r.auto_run),
+				updated_at: r.updated_at,
+			}));
+		}
+		return Object.values(this.jsonData.user_configs).map((r) => ({
+			discord_user_id: r.discord_user_id,
+			discord_username: r.discord_username ?? null,
+			auto_run: Boolean(r.auto_run),
+			updated_at: r.updated_at,
+		}));
+	}
+
 	getStats(): BotStats {
+		const configuredCount = this.listUserConfigs().length;
 		return {
 			bot_name: this.getSetting('bot_name') || 'Kyoka Quest',
 			total_cycles: this.getIntSetting('total_cycles', 0),
 			total_quests_completed: this.getIntSetting('total_quests_completed', 0),
 			total_quests_failed: this.getIntSetting('total_quests_failed', 0),
+			configured_accounts: configuredCount,
 			last_user_id: this.getSetting('last_user_id'),
 			last_username: this.getSetting('last_username'),
 			last_cycle_at: this.getSetting('last_cycle_at'),
@@ -442,6 +606,19 @@ export class KyokaDatabase {
 					completed_at: q.completed_at,
 					last_error: q.last_error,
 				});
+			}
+			for (const u of Object.values(parsed.user_configs || {})) {
+				if (u?.discord_user_id && u?.token_enc) {
+					const decrypted = decryptSecret(u.token_enc);
+					if (decrypted) {
+						this.saveUserToken(
+							u.discord_user_id,
+							decrypted,
+							u.discord_username ?? null,
+							Boolean(u.auto_run ?? 1),
+						);
+					}
+				}
 			}
 			console.log('[Kyoka Quest] Restored persistent database snapshot from GitHub Gist.');
 			return true;

@@ -1,5 +1,10 @@
 import * as http from 'node:http';
 import type { KyokaDatabase } from './database';
+import {
+	type ActiveQuestProgress,
+	formatDuration,
+	getAutoQuestScript,
+} from './questCatalog';
 
 export interface ServerRuntimeStatus {
 	status: 'starting' | 'online' | 'running_cycle' | 'idle' | 'error';
@@ -8,6 +13,9 @@ export interface ServerRuntimeStatus {
 	nextCycleAt: string | null;
 	lastError: string | null;
 	bootedAt: number;
+	accountMode?: 'bot' | 'user';
+	registeredCommands?: string[];
+	activeQuests?: ActiveQuestProgress[];
 }
 
 function escapeHtml(text: string): string {
@@ -32,7 +40,9 @@ export function startKyokaServer(
 				ok: true,
 				bot: 'Kyoka Quest',
 				status: runtime.status,
+				accountMode: runtime.accountMode || null,
 				discordConnected: runtime.discordConnected,
+				registeredCommandsCount: runtime.registeredCommands?.length || 0,
 				currentTask: runtime.currentTask,
 				uptimeSeconds: Math.floor((Date.now() - runtime.bootedAt) / 1000),
 				nextCycleAt: runtime.nextCycleAt,
@@ -44,11 +54,28 @@ export function startKyokaServer(
 			return;
 		}
 
+		if (url.startsWith('/script')) {
+			try {
+				const js = getAutoQuestScript();
+				res.writeHead(200, {
+					'Content-Type': 'application/javascript; charset=utf-8',
+					'Content-Disposition': 'inline; filename="kyoka-auto-quest.js"',
+				});
+				res.end(js);
+			} catch (err: any) {
+				res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+				res.end(err?.message || 'Script not found');
+			}
+			return;
+		}
+
 		if (url.startsWith('/api/stats')) {
 			const payload = {
 				bot: 'Kyoka Quest',
 				runtime,
 				stats: db.getStats(),
+				activeQuests: runtime.activeQuests || [],
+				registeredCommands: runtime.registeredCommands || [],
 				recentQuests: db.getRecentQuests(20),
 				recentCycles: db.getRecentCycles(10),
 			};
@@ -59,6 +86,8 @@ export function startKyokaServer(
 
 		const stats = db.getStats();
 		const quests = db.getRecentQuests(12);
+		const activeQuests = runtime.activeQuests || [];
+		const cmdList = runtime.registeredCommands || [];
 		const uptimeSecs = Math.floor((Date.now() - runtime.bootedAt) / 1000);
 		const uptimeStr = `${Math.floor(uptimeSecs / 3600)}h ${Math.floor((uptimeSecs % 3600) / 60)}m ${uptimeSecs % 60}s`;
 		const statusColor =
@@ -67,6 +96,20 @@ export function startKyokaServer(
 				: runtime.status === 'error'
 					? '#ED4245'
 					: '#5865F2';
+
+		const activeRows = activeQuests.length
+			? activeQuests
+					.map(
+						(a) =>
+							`<tr>
+								<td><strong>${escapeHtml(a.name)}</strong><br><small>${escapeHtml(a.reward)}</small></td>
+								<td><code>${escapeHtml(a.taskType)}</code></td>
+								<td>${escapeHtml(formatDuration(a.remainingSeconds))} (${a.doneSeconds}/${a.totalSeconds}s)</td>
+								<td><span class="badge">${escapeHtml(a.status.toUpperCase())}</span></td>
+							</tr>`,
+					)
+					.join('')
+			: '<tr><td colspan="4" style="text-align:center;color:#99aab5;">No quests currently executing. Run /run in Discord or wait for scheduled scan.</td></tr>';
 
 		const questRows = quests.length
 			? quests
@@ -106,6 +149,7 @@ export function startKyokaServer(
   .badge-completed { background: #248046; color: #fff; }
   .badge-failed { background: #da373c; color: #fff; }
   .badge-in_progress { background: #5865f2; color: #fff; }
+  a { color: #00a8fc; }
 </style>
 </head>
 <body>
@@ -113,15 +157,23 @@ export function startKyokaServer(
   <div class="card">
     <h1>⚡ Kyoka Quest</h1>
     <span class="pill">${escapeHtml(runtime.status.toUpperCase())}</span>
-    <span style="margin-left:10px;color:#b5bac1;">Discord Gateway: ${runtime.discordConnected ? '🟢 Connected Online' : '🔴 Disconnected'} • ${escapeHtml(runtime.currentTask)}</span>
+    <span style="margin-left:10px;color:#b5bac1;">Mode: ${escapeHtml((runtime.accountMode || 'detecting').toUpperCase())} • Gateway: ${runtime.discordConnected ? '🟢 Connected Online' : '🔴 Disconnected'} • ${escapeHtml(runtime.currentTask)}</span>
     <div class="grid">
       <div class="stat"><label>Account</label><strong>${escapeHtml(stats.last_username ? `@${stats.last_username}` : 'Connecting...')}</strong></div>
       <div class="stat"><label>Uptime</label><strong>${escapeHtml(uptimeStr)}</strong></div>
       <div class="stat"><label>Quests Completed</label><strong>${stats.total_quests_completed}</strong></div>
-      <div class="stat"><label>Total Cycles</label><strong>${stats.total_cycles}</strong></div>
+      <div class="stat"><label>Saved User Tokens</label><strong>${stats.configured_accounts}</strong></div>
       <div class="stat"><label>Database Engine</label><strong>${escapeHtml(stats.db_engine.toUpperCase())}</strong></div>
-      <div class="stat"><label>Next Quest Check</label><strong>${escapeHtml(runtime.nextCycleAt || 'Active / Running')}</strong></div>
+      <div class="stat"><label>Slash Commands</label><strong>${cmdList.length} (${cmdList.length ? escapeHtml(cmdList.slice(0, 3).join(', ')) + '...' : 'User mode'})</strong></div>
     </div>
+    <p style="margin:12px 0 0;color:#b5bac1;font-size:0.88rem;">DevTools Script: <a href="/script">/script</a> • Health Check: <a href="/health">/health</a></p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0;">⏳ Live Quest Countdown</h2>
+    <table>
+      <thead><tr><th>Quest</th><th>Task Type</th><th>Time Left</th><th>Status</th></tr></thead>
+      <tbody>${activeRows}</tbody>
+    </table>
   </div>
   <div class="card">
     <h2 style="margin-top:0;">📜 Persisted Quest History</h2>

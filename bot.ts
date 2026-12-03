@@ -4,8 +4,15 @@ import { GatewayDispatchEvents } from 'discord-api-types/v10';
 import { WebSocketShardEvents } from '@discordjs/ws';
 import { ClientQuest } from './src/client';
 import { KyokaDatabase } from './src/database';
-import { startKyokaServer, ServerRuntimeStatus } from './src/server';
 import { detectDiscordAccount, REQUIRED_KYOKA_QUEST_INTENTS } from './src/intents';
+import { handleInteraction, registerSlashCommands } from './src/commands';
+import {
+	executeQuestsForUserToken,
+	executeQuestsOnUserClient,
+	isUserRunActive,
+	scanQuestsForUserToken,
+} from './src/questRunner';
+import { startKyokaServer, type ServerRuntimeStatus } from './src/server';
 
 const BOT_NAME = 'Kyoka Quest';
 
@@ -51,6 +58,12 @@ function normalizeToken(raw: string | undefined): string {
 	return clean.replace(/^Bot\s+/i, '').trim();
 }
 
+function getEnvUserToken(): string {
+	return normalizeToken(
+		process.env.USER_TOKEN || process.env.DISCORD_USER_TOKEN,
+	);
+}
+
 const runOnce =
 	process.argv.includes('--once') ||
 	process.env.GITHUB_ACTIONS === 'true' ||
@@ -69,137 +82,58 @@ const runtime: ServerRuntimeStatus = {
 	nextCycleAt: null,
 	lastError: null,
 	bootedAt: Date.now(),
+	registeredCommands: [],
+	activeQuests: [],
 };
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function processQuestsOnClient(
+async function processCycle(
 	client: ClientQuest,
 	db: KyokaDatabase,
 ): Promise<void> {
-	const cycleId = db.startCycleLog();
-	runtime.status = 'running_cycle';
-	runtime.lastError = null;
+	if (client.accountMode === 'user') {
+		await executeQuestsOnUserClient(client, db, runtime);
+		return;
+	}
 
-	let questsFound = 0;
-	let questsCompleted = 0;
-	let questsFailed = 0;
-	let summary = 'No valid quests available.';
+	// Hybrid Bot Mode: automate quests for USER_TOKEN and/or saved /set-token accounts
+	const candidateTokens: string[] = [];
+	const seenTokens = new Set<string>();
 
-	try {
-		if (client.accountMode === 'bot') {
-			summary = 'Online as Discord Bot application (Quests REST /quests/@me requires a user account token).';
-			runtime.currentTask = 'Online 24/7 as Bot • Waiting for user-token quest mode';
-			console.log(`[${BOT_NAME}] Connected cleanly as Bot account. Note: Discord /quests/@me API is only accessible with a User token; Gateway stays online 24/7 cleanly.`);
-			db.finishCycleLog(cycleId, {
-				quests_found: 0,
-				quests_completed: 0,
-				quests_failed: 0,
-				status: 'completed',
-				summary,
-			});
-			await db.syncToCloud();
-			return;
+	const envUserToken = getEnvUserToken();
+	if (envUserToken) {
+		seenTokens.add(envUserToken);
+		candidateTokens.push(envUserToken);
+	}
+
+	for (const summary of db.listUserConfigs()) {
+		if (!summary.auto_run) continue;
+		const saved = db.getUserToken(summary.discord_user_id);
+		if (saved?.token && !seenTokens.has(saved.token)) {
+			seenTokens.add(saved.token);
+			candidateTokens.push(saved.token);
 		}
+	}
 
-		runtime.currentTask = 'Fetching available Discord quests...';
-		await client.fetchQuests(false);
-		const questsValid = client.questManager!.filterQuestsValidToDo();
-		questsFound = questsValid.length;
-		console.log(`[${BOT_NAME}] Found ${questsValid.length} valid quests to do.`);
-
-		for (const q of questsValid) {
-			const taskTypes = Object.keys(q.config.task_config_v2?.tasks || {});
-			db.upsertQuest({
-				quest_id: q.id,
-				quest_name: q.config.messages.quest_name,
-				app_name: q.config.application.name,
-				task_types: taskTypes,
-				status: 'in_progress',
-				enrolled_at: q.userStatus?.enrolled_at || new Date().toISOString(),
-				incrementAttempt: true,
-			});
-		}
-
+	if (candidateTokens.length === 0) {
+		runtime.status = 'online';
 		runtime.currentTask =
-			questsValid.length > 0
-				? `Completing ${questsValid.length} active quest(s)...`
-				: 'Online & monitoring quests';
+			'Online 24/7 • Slash commands active (use /set-token or /script)';
+		return;
+	}
 
-		const results = await Promise.allSettled(
-			questsValid.map((quest) =>
-				client.questManager!.doingQuest(quest).then(() => quest),
-			),
-		);
-
-		for (let i = 0; i < results.length; i++) {
-			const q = questsValid[i];
-			const r = results[i];
-			const taskTypes = Object.keys(q.config.task_config_v2?.tasks || {});
-			if (r.status === 'fulfilled' && q.isCompleted()) {
-				questsCompleted++;
-				db.upsertQuest({
-					quest_id: q.id,
-					quest_name: q.config.messages.quest_name,
-					app_name: q.config.application.name,
-					task_types: taskTypes,
-					status: 'completed',
-					completed_at: q.userStatus?.completed_at || new Date().toISOString(),
-					last_error: null,
-				});
-			} else if (r.status === 'rejected') {
-				questsFailed++;
-				db.upsertQuest({
-					quest_id: q.id,
-					quest_name: q.config.messages.quest_name,
-					app_name: q.config.application.name,
-					task_types: taskTypes,
-					status: 'failed',
-					last_error: String(r.reason?.message || r.reason || 'Unknown error'),
-				});
-			} else {
-				db.upsertQuest({
-					quest_id: q.id,
-					quest_name: q.config.messages.quest_name,
-					app_name: q.config.application.name,
-					task_types: taskTypes,
-					status: q.isCompleted() ? 'completed' : 'pending',
-					completed_at: q.userStatus?.completed_at || null,
-				});
-				if (q.isCompleted()) questsCompleted++;
-			}
-		}
-
-		summary = `Found ${questsFound}, completed ${questsCompleted}, failed ${questsFailed}.`;
-		if (questsCompleted > 0) {
-			client.sendWebhookMessage(
-				`⚡ **${BOT_NAME}** completed **${questsCompleted}** quest(s)! (Total all-time: **${db.getStats().total_quests_completed + questsCompleted}**)`,
+	for (const userTok of candidateTokens) {
+		try {
+			await executeQuestsForUserToken(userTok, db, runtime);
+		} catch (err: any) {
+			console.warn(
+				`[${BOT_NAME}] Hybrid user quest cycle warning:`,
+				err?.message || String(err),
 			);
 		}
-		console.log(`[${BOT_NAME}] Cycle complete (${summary}).`);
-
-		db.finishCycleLog(cycleId, {
-			quests_found: questsFound,
-			quests_completed: questsCompleted,
-			quests_failed: questsFailed,
-			status: 'completed',
-			summary,
-		});
-		await db.syncToCloud();
-	} catch (err: any) {
-		const message = err instanceof Error ? err.message : String(err);
-		runtime.lastError = message;
-		console.error(`[${BOT_NAME}] Quest cycle error:`, message);
-		db.finishCycleLog(cycleId, {
-			quests_found: questsFound,
-			quests_completed: questsCompleted,
-			quests_failed: questsFailed,
-			status: 'error',
-			summary: message,
-		});
-		await db.syncToCloud();
 	}
 }
 
@@ -209,6 +143,7 @@ async function connectAndAwaitReady(
 ): Promise<ClientQuest> {
 	runtime.currentTask = 'Validating Discord token & Gateway intents...';
 	const account = await detectDiscordAccount(token);
+	runtime.accountMode = account.mode;
 	console.log(
 		`[${BOT_NAME}] Account verified: @${account.username} (${account.userId}) | Type: ${account.mode.toUpperCase()}`,
 	);
@@ -218,6 +153,22 @@ async function connectAndAwaitReady(
 		authorizedPrivilegedIntents: account.authorizedPrivilegedIntents,
 		requestedIntents: REQUIRED_KYOKA_QUEST_INTENTS,
 	});
+
+	if (account.mode === 'bot') {
+		const fallbackAppId = account.userId;
+		client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
+			void handleInteraction(client, data, {
+				db,
+				runtime,
+				applicationId: String((data as any)?.application_id || fallbackAppId),
+				getEnvUserToken,
+				detectAccount: detectDiscordAccount,
+				scanQuests: scanQuestsForUserToken,
+				executeQuests: executeQuestsForUserToken,
+				isRunActive: isUserRunActive,
+			});
+		});
+	}
 
 	await new Promise<void>((resolve, reject) => {
 		let settled = false;
@@ -231,19 +182,43 @@ async function connectAndAwaitReady(
 		};
 
 		const safetyTimeout = setTimeout(() => {
-			finish(new Error('Timed out waiting 90s for Discord Gateway Ready event. Check TOKEN validity.'));
+			finish(
+				new Error(
+					'Timed out waiting 90s for Discord Gateway Ready event. Check TOKEN validity.',
+				),
+			);
 		}, 90_000);
 
-		client.once(GatewayDispatchEvents.Ready, ({ data }) => {
+		client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
 			runtime.discordConnected = true;
 			runtime.status = 'online';
 			runtime.lastError = null;
 			db.setSetting('last_user_id', data.user.id);
 			db.setSetting('last_username', data.user.username);
+
+			if (account.mode === 'bot') {
+				const appId = String(
+					(data as any).application?.id || account.userId,
+				);
+				try {
+					runtime.registeredCommands = await registerSlashCommands(
+						client,
+						appId,
+					);
+				} catch (cmdErr: any) {
+					console.error(
+						`[${BOT_NAME}] Slash command sync error:`,
+						cmdErr?.message || cmdErr,
+					);
+				}
+			}
+
 			if (process.env.GITHUB_ACTIONS === 'true') {
 				console.log(`[${BOT_NAME}] Logged in!`);
 			} else {
-				console.log(`[${BOT_NAME}] Online 24/7 as @${data.user.username} (${data.user.id})`);
+				console.log(
+					`[${BOT_NAME}] Online 24/7 as @${data.user.username} (${data.user.id}) [${account.mode.toUpperCase()}]`,
+				);
 			}
 			finish();
 		});
@@ -254,13 +229,22 @@ async function connectAndAwaitReady(
 		});
 
 		client.websocketManager.on(WebSocketShardEvents.Closed, (ev: any) => {
-			const code = typeof ev === 'number' ? ev : ev?.code ?? ev?.data?.code ?? 'unknown';
+			const code =
+				typeof ev === 'number'
+					? ev
+					: ev?.code ?? ev?.data?.code ?? 'unknown';
 			runtime.discordConnected = false;
 			if (!settled) {
 				const detail = lastGatewayErr ? ` (${lastGatewayErr})` : '';
-				finish(new Error(`Discord Gateway closed during login (code ${code})${detail}.`));
+				finish(
+					new Error(
+						`Discord Gateway closed during login (code ${code})${detail}.`,
+					),
+				);
 			} else {
-				console.warn(`[${BOT_NAME}] Discord Gateway disconnected (code ${code}). Will reconnect automatically.`);
+				console.warn(
+					`[${BOT_NAME}] Discord Gateway disconnected (code ${code}). Will reconnect automatically.`,
+				);
 				runtime.status = 'error';
 				runtime.currentTask = 'Reconnecting to Discord Gateway...';
 			}
@@ -290,7 +274,9 @@ async function main() {
 	const shutdown = async (signal: string) => {
 		if (shuttingDown) return;
 		shuttingDown = true;
-		console.log(`[${BOT_NAME}] Received ${signal}. Saving database and shutting down...`);
+		console.log(
+			`[${BOT_NAME}] Received ${signal}. Saving database and shutting down...`,
+		);
 		if (activeClient) {
 			try {
 				await activeClient.destroy();
@@ -312,8 +298,11 @@ async function main() {
 		runtime.status = 'error';
 		runtime.discordConnected = false;
 		runtime.currentTask = 'Missing TOKEN environment variable!';
-		runtime.lastError = 'Set TOKEN in .env or Render Environment Variables.';
-		console.error(`[${BOT_NAME}] ERROR: TOKEN environment variable is missing!`);
+		runtime.lastError =
+			'Set TOKEN in .env or Render Environment Variables.';
+		console.error(
+			`[${BOT_NAME}] ERROR: TOKEN environment variable is missing!`,
+		);
 		if (runOnce) {
 			db.close();
 			process.exit(1);
@@ -327,7 +316,7 @@ async function main() {
 	if (runOnce) {
 		try {
 			activeClient = await connectAndAwaitReady(token, db);
-			await processQuestsOnClient(activeClient, db);
+			await processCycle(activeClient, db);
 		} finally {
 			if (activeClient) {
 				await activeClient.destroy().catch(() => {});
@@ -350,18 +339,27 @@ async function main() {
 				activeClient = await connectAndAwaitReady(token, db);
 			}
 
-			await processQuestsOnClient(activeClient, db);
+			await processCycle(activeClient, db);
 			if (shuttingDown) break;
 
 			const nextTime = new Date(Date.now() + intervalMs);
 			runtime.status = runtime.discordConnected ? 'online' : 'idle';
 			runtime.nextCycleAt = nextTime.toISOString();
-			runtime.currentTask = `Online 24/7 • Next quest scan in ${intervalMinutes}m`;
-			console.log(`[${BOT_NAME}] Staying ONLINE 24/7. Next quest scan at ${runtime.nextCycleAt}...`);
+			runtime.currentTask =
+				activeClient.accountMode === 'bot'
+					? `Online 24/7 • ${(runtime.registeredCommands || []).length} slash cmd(s) active`
+					: `Online 24/7 • Next quest scan in ${intervalMinutes}m`;
+			console.log(
+				`[${BOT_NAME}] Staying ONLINE 24/7. Next cycle at ${runtime.nextCycleAt}...`,
+			);
 
 			// Wake early if Discord disconnects while sleeping
 			const endWait = Date.now() + intervalMs;
-			while (!shuttingDown && runtime.discordConnected && Date.now() < endWait) {
+			while (
+				!shuttingDown &&
+				runtime.discordConnected &&
+				Date.now() < endWait
+			) {
 				await sleep(Math.min(10_000, endWait - Date.now()));
 			}
 		} catch (err: any) {
@@ -389,7 +387,10 @@ async function main() {
 }
 
 process.on('unhandledRejection', (reason: any) => {
-	console.error(`[${BOT_NAME}] Unhandled Rejection:`, reason?.message || reason);
+	console.error(
+		`[${BOT_NAME}] Unhandled Rejection:`,
+		reason?.message || reason,
+	);
 });
 
 process.on('uncaughtException', (error) => {

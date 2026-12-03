@@ -16,7 +16,7 @@ import { QuestManager } from './questManager';
 import { AllQuestsResponse } from './interface';
 import { Utils } from './utils';
 import {
-	DiscordAccountMode,
+	type DiscordAccountMode,
 	REQUIRED_KYOKA_QUEST_INTENTS,
 	buildIdentifyData,
 	validateGatewayIntents,

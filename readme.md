@@ -13,9 +13,13 @@ An automated **24/7 Discord Quest runner** with a built-in Render keep-alive web
 
 ## ✨ Features
 
+- **Discord Slash Commands (`/`) + Hybrid Quest Mode (`src/commands.ts`)**
+  - Registers 9 slash commands automatically when connected with a Bot `TOKEN`:
+    - `/help`, `/ping`, `/stats`, `/countdown`, `/script`, `/quests`, `/run`, `/set-token`, `/remove-token`
+  - Includes **Auto-Quest-Discord** integration (`src/questCatalog.ts` + `code.js`): live quest countdown timers, reward detection, `QUEST_DB` metadata, and `/script` DevTools fallback (`code.js`) so users never have to share a user token if they prefer running quests locally in Discord Desktop/Browser.
 - **24/7 Render Web Service Ready (`src/server.ts` + `render.yaml`)**
   - Binds automatically to `process.env.PORT` (default `10000`) so Render health checks stay green.
-  - Live HTML status dashboard at `/` and JSON telemetry endpoints at `/health` and `/api/stats`.
+  - Live HTML status dashboard at `/`, JS script endpoint at `/script`, and JSON telemetry endpoints at `/health` and `/api/stats`.
   - Runs continuous quest cycles automatically on a configurable interval (`QUEST_CHECK_INTERVAL_MINUTES`, default `30` min).
   - Supports external uptime monitors (UptimeRobot / Cron-Job.org hitting `/health`) plus built-in self-ping when `RENDER_EXTERNAL_URL` is configured.
 - **Persistent Database Across Restarts (`src/database.ts`)**
@@ -41,7 +45,10 @@ An automated **24/7 Discord Quest runner** with a built-in Render keep-alive web
    - **Start Command:** `npm start`
    - **Health Check Path:** `/health`
 3. Add **Environment Variables** in Render:
-   - `TOKEN` *(Required)* — Your Discord token
+   - `TOKEN` *(Required)* — Discord Bot Token (for `/` slash commands) or Discord User Token (selfbot mode)
+   - `USER_TOKEN` *(Optional, recommended in Bot mode)* — Discord User Token for scheduled auto-completion & `/quests` / `/run`
+   - `GUILD_ID` *(Optional)* — Register slash commands instantly in one server instead of waiting for global sync
+   - `OWNER_ID` *(Optional)* — Your Discord User ID authorized to run shared `USER_TOKEN` commands in servers
    - `WEBHOOK_URL` *(Optional)* — Discord webhook URL for Kyoka Quest completion notifications
    - `QUEST_CHECK_INTERVAL_MINUTES` *(Optional, default `30`)* — Minutes between automatic quest scans
    - `PORT` *(Default `10000`)* — Managed automatically by Render

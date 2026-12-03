@@ -14,6 +14,20 @@ import {
 	buildIdentifyData,
 	detectDiscordAccount,
 } from '../src/intents.ts';
+import {
+	IGNORED_PROMO_QUEST_IDS,
+	QUEST_DB,
+	extractQuestDetails,
+	formatDuration,
+	getAutoQuestScript,
+	renderProgressBar,
+} from '../src/questCatalog.ts';
+import {
+	KYOKA_SLASH_COMMANDS,
+	handleInteraction,
+	registerSlashCommands,
+	type CommandRuntimeContext,
+} from '../src/commands.ts';
 
 test('KyokaDatabase persists state, quests, and cycles across restarts', async () => {
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-quest-db-'));
@@ -113,7 +127,13 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
+		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
+
+		const scriptRes = await fetch(`${baseUrl}/script`);
+		assert.equal(scriptRes.status, 200);
+		const scriptBody = await scriptRes.text();
+		assert.ok(scriptBody.includes('QuestsStore'));
 	} finally {
 		await srv.stop();
 		db.close();
@@ -248,4 +268,243 @@ test('detectDiscordAccount distinguishes Bot tokens, User tokens, and 401 errors
 				new Response('Unauthorized', { status: 401 })) as typeof fetch),
 		/HTTP 401 Unauthorized/,
 	);
+});
+
+test('KyokaDatabase encrypts user_configs tokens and persists across restarts', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-quest-utok-'));
+	const dbPath = path.join(tmpDir, 'kyoka-quest.db');
+
+	try {
+		const db1 = new KyokaDatabase(dbPath);
+		await db1.init();
+		const sampleSecret = 'mfa.very-secret-test-user-token-value';
+		db1.saveUserToken('user-42', sampleSecret, 'kyoka_tester', true);
+
+		assert.equal(db1.getStats().configured_accounts, 1);
+		assert.deepEqual(db1.listUserConfigs().map((c) => c.discord_user_id), ['user-42']);
+		assert.equal(db1.getUserToken('user-42')?.token, sampleSecret);
+		db1.close();
+
+		// Ensure plaintext token is never stored in JSON backup snapshot
+		const jsonSnapshot = fs.readFileSync(`${dbPath}.json`, 'utf8');
+		assert.equal(jsonSnapshot.includes(sampleSecret), false);
+		assert.ok(jsonSnapshot.includes('enc:v1:'));
+
+		// Re-open database and verify decrypt + deletion
+		const db2 = new KyokaDatabase(dbPath);
+		await db2.init();
+		assert.equal(db2.getUserToken('user-42')?.username, 'kyoka_tester');
+		assert.equal(db2.removeUserToken('user-42'), true);
+		assert.equal(db2.getUserToken('user-42'), null);
+		db2.close();
+	} finally {
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('questCatalog formats countdowns, extracts task/reward metadata, and loads code.js', () => {
+	assert.equal(IGNORED_PROMO_QUEST_IDS.has('1412491570820812933'), true);
+	assert.ok(QUEST_DB['1432436088508780675']);
+	assert.equal(formatDuration(0), 'DONE');
+	assert.equal(formatDuration(905), '15m 5s');
+	assert.equal(formatDuration(3661), '1h 1m 1s');
+	assert.ok(renderProgressBar(45, 90, 10).includes('50%'));
+
+	const details = extractQuestDetails({
+		id: 'q-test-1',
+		config: {
+			id: 'q-test-1',
+			messages: { quest_name: 'Watch Trailer Quest' },
+			application: { id: 'app-1', name: 'Test Game' },
+			task_config_v2: {
+				tasks: {
+					WATCH_VIDEO: { type: 'WATCH_VIDEO', target: 120 },
+				},
+			},
+			rewards_config: {
+				rewards: [{ orb_quantity: 500 }],
+			},
+		},
+		userStatus: {
+			enrolled_at: '2026-01-01T00:00:00.000Z',
+			completed_at: null,
+			progress: { WATCH_VIDEO: { value: 30 } },
+		},
+		isCompleted: () => false,
+	} as any);
+
+	assert.equal(details.name, 'Watch Trailer Quest');
+	assert.equal(details.taskType, 'WATCH_VIDEO');
+	assert.equal(details.reward, '500 Orbs');
+	assert.equal(details.doneSeconds, 30);
+	assert.equal(details.remainingSeconds, 90);
+	assert.equal(details.status, 'Pending');
+
+	const script = getAutoQuestScript();
+	assert.ok(script.includes('QuestsStore'));
+	assert.ok(script.includes('WATCH_VIDEO'));
+});
+
+test('Discord slash commands register and all 9 command handlers respond properly', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-cmds-'));
+	const dbPath = path.join(tmpDir, 'kyoka-quest.db');
+	const db = new KyokaDatabase(dbPath);
+	await db.init();
+
+	try {
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 9);
+		assert.deepEqual(
+			KYOKA_SLASH_COMMANDS.map((c) => c.name),
+			['help', 'ping', 'stats', 'countdown', 'script', 'quests', 'run', 'set-token', 'remove-token'],
+		);
+
+		const globalCalls: any[] = [];
+		const guildCalls: any[] = [];
+		const replies: any[] = [];
+		const defers: any[] = [];
+		const edits: any[] = [];
+		const followUps: any[] = [];
+
+		const mockClient: any = {
+			api: {
+				applicationCommands: {
+					bulkOverwriteGlobalCommands: async (appId: string, body: any[]) => {
+						globalCalls.push({ appId, body });
+					},
+					bulkOverwriteGuildCommands: async (appId: string, guildId: string, body: any[]) => {
+						guildCalls.push({ appId, guildId, body });
+					},
+				},
+				interactions: {
+					reply: async (id: string, token: string, payload: any) => {
+						replies.push({ id, token, payload });
+					},
+					defer: async (id: string, token: string, payload?: any) => {
+						defers.push({ id, token, payload });
+					},
+					editReply: async (appId: string, token: string, payload: any) => {
+						edits.push({ appId, token, payload });
+					},
+					followUp: async (appId: string, token: string, payload: any) => {
+						followUps.push({ appId, token, payload });
+					},
+				},
+			},
+		};
+
+		delete process.env.GUILD_ID;
+		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
+		assert.equal(syncedGlobal.length, 9);
+		assert.equal(globalCalls.length, 1);
+		assert.equal(globalCalls[0].appId, 'app-123');
+
+		process.env.GUILD_ID = 'guild-777';
+		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
+		delete process.env.GUILD_ID;
+		assert.equal(syncedGuild.length, 9);
+		assert.equal(guildCalls.length, 1);
+		assert.equal(guildCalls[0].guildId, 'guild-777');
+
+		const runtime = {
+			status: 'online' as const,
+			discordConnected: true,
+			currentTask: 'Online 24/7',
+			nextCycleAt: null,
+			lastError: null,
+			bootedAt: Date.now() - 12_000,
+			accountMode: 'bot' as const,
+			registeredCommands: syncedGlobal,
+			activeQuests: [
+				{
+					questId: 'q1',
+					name: 'Demo Quest',
+					applicationName: 'Kyoka App',
+					taskType: 'WATCH_VIDEO',
+					reward: '250 Orbs',
+					totalSeconds: 100,
+					doneSeconds: 50,
+					remainingSeconds: 50,
+					status: 'Running' as const,
+					updatedAt: new Date().toISOString(),
+				},
+			],
+		};
+
+		const context: CommandRuntimeContext = {
+			db,
+			runtime,
+			applicationId: 'app-123',
+			getEnvUserToken: () => '',
+			detectAccount: async (tok) => {
+				if (tok === 'bot-tok') return { mode: 'bot', userId: 'b1', username: 'BotAcc' };
+				return { mode: 'user', userId: 'u1', username: 'Tester' };
+			},
+			scanQuests: async () => ({
+				userId: 'u1',
+				username: 'Tester',
+				totalQuests: 1,
+				validQuests: [runtime.activeQuests[0]],
+				claimableQuests: [],
+				completedQuests: [],
+			}),
+			executeQuests: async () => ({
+				userId: 'u1',
+				username: 'Tester',
+				questsFound: 1,
+				questsCompleted: 1,
+				questsFailed: 0,
+				summary: 'Found 1, completed 1, failed 0.',
+				details: runtime.activeQuests,
+			}),
+			isRunActive: () => false,
+		};
+
+		const makeIx = (name: string, options: any[] = []) => ({
+			type: 2,
+			id: `ix-${name}`,
+			token: `tok-${name}`,
+			application_id: 'app-123',
+			user: { id: 'u-caller', username: 'Caller' },
+			data: { name, options },
+		});
+
+		await handleInteraction(mockClient, makeIx('help'), context);
+		await handleInteraction(mockClient, makeIx('stats'), context);
+		await handleInteraction(mockClient, makeIx('countdown'), context);
+		await handleInteraction(mockClient, makeIx('script'), context);
+		await handleInteraction(mockClient, makeIx('ping'), context);
+
+		// /set-token rejects Bot tokens cleanly
+		await handleInteraction(mockClient, makeIx('set-token', [{ name: 'token', value: 'bot-tok' }]), context);
+		assert.ok(edits.at(-1).payload.content.includes('Bot'));
+
+		// /set-token saves valid User token ephemerally
+		await handleInteraction(mockClient, makeIx('set-token', [{ name: 'token', value: 'user-tok' }]), context);
+		assert.equal(defers.at(-1).payload.flags, 64);
+		assert.ok(edits.at(-1).payload.content.includes('@Tester'));
+		assert.equal(db.getUserToken('u-caller')?.token, 'user-tok');
+
+		// /quests & /run work with saved user token
+		await handleInteraction(mockClient, makeIx('quests'), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('@Tester'));
+
+		await handleInteraction(mockClient, makeIx('run'), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Started 1 Quest(s)'));
+		// Wait briefly for async followUp from executeQuests promise
+		await new Promise((r) => setTimeout(r, 20));
+		assert.ok(followUps.at(-1).payload.content.includes('Finished quest run'));
+
+		// /remove-token clears saved token ephemerally
+		await handleInteraction(mockClient, makeIx('remove-token'), context);
+		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal(db.getUserToken('u-caller'), null);
+
+		// Verify /script attached code.js
+		const scriptReply = replies.find((r) => r.id === 'ix-script');
+		assert.equal(scriptReply.payload.files[0].name, 'kyoka-auto-quest.js');
+		assert.ok(scriptReply.payload.files[0].data.includes('QuestsStore'));
+	} finally {
+		db.close();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
 });
