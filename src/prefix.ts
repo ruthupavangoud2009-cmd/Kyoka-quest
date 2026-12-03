@@ -87,7 +87,6 @@ function buildArgsForCommand(
 			'unskip',
 			'accounts',
 			'checkuser',
-			'genkey',
 			'keygate',
 		].includes(command)
 	) {
@@ -283,6 +282,13 @@ function buildArgsForCommand(
 			if (!args.to_address && positional[0]) args.to_address = positional[0];
 			if (!args.amount && positional[1]) args.amount = positional[1];
 			return { commandName: 'transfer', args };
+		case 'genkeys':
+		case 'genkey':
+			if (!args.plan && positional[0]) args.plan = positional[0];
+			if (!args.count && positional[1] && /^\d+$/.test(positional[1])) {
+				args.count = parseInt(positional[1], 10);
+			}
+			return { commandName: 'genkeys', args };
 		default:
 			return { commandName: command, args };
 	}

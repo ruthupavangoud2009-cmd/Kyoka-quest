@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (23)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (25)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 23);
-		assert.equal(commandsJson.commands.length, 23);
+		assert.equal(commandsJson.total, 25);
+		assert.equal(commandsJson.commands.length, 25);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 23);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 25);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -459,13 +459,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 23);
+		assert.equal(syncedGlobal.length, 25);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 23);
+		assert.equal(syncedGuild.length, 25);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -792,6 +792,23 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			'app-123',
 		);
 		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('1505515188991033409'));
+
+		// /botadmin add @user (Owner only) + /genkeys 1month (Owner & Bot Admin) + redeemable by anyone
+		await handleInteraction(mockClient, makeIx('botadmin', [{ name: 'action', value: 'add' }, { name: 'user', value: '777777777777777777' }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Owner Only'));
+		await handleInteraction(mockClient, makeIx('botadmin', [{ name: 'action', value: 'add' }, { name: 'user', value: '777777777777777777' }], 'owner-1'), context);
+		assert.ok(db.getAdmins().includes('777777777777777777'));
+
+		await handleInteraction(mockClient, makeIx('genkeys', [{ name: 'plan', value: '1month' }], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Bot Admins'));
+
+		await handleInteraction(mockClient, makeIx('genkeys', [{ name: 'plan', value: '1month' }, { name: 'count', value: 2 }], '777777777777777777'), context);
+		const genDesc = String(replies.at(-1).payload.embeds[0].description);
+		const generatedKeys = genDesc.match(/KYOKA-PREM-[A-F0-9]+-[A-F0-9]+/g) || [];
+		assert.equal(generatedKeys.length, 2);
+		await handleInteraction(mockClient, makeIx('redeem', [{ name: 'key', value: generatedKeys[0] }], 'u-other-user'), context);
+		assert.ok(replies.at(-1).payload.embeds[0].title.includes('Key Redeemed Successfully'));
+		assert.equal(db.getUserSubscription('u-other-user')?.plan, 'premium');
 
 		await handlePrefixMessage(
 			mockClient,

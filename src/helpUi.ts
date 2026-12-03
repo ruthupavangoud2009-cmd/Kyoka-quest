@@ -238,6 +238,26 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Restricted strictly to Bot Owner. Signs and broadcasts an on-chain native transfer from the configured master/bot wallet.',
 		ownerOnly: true,
 	},
+	{
+		name: 'genkeys',
+		category: 'Owner Only',
+		usage: '/genkeys <plan> [count]',
+		prefixUsage: '{prefix}genkeys <free|1week|1month> [count]',
+		summary: 'Owner & Bot Admin: generate 1-time license keys (e.g. 1month)',
+		details:
+			'Generates 1 to 25 single-use license keys for Free, 1 Week, or 1 Month Premium and replies ephemerally.',
+		ownerOnly: true,
+	},
+	{
+		name: 'botadmin',
+		category: 'Owner Only',
+		usage: '/botadmin <add|remove|list> [@user]',
+		prefixUsage: '{prefix}botadmin <add|remove|list> [@user]',
+		summary: 'Owner-only: add, remove, or list Bot Admins who can run /genkeys & bot RPC',
+		details:
+			'Grants or revokes Bot Admin permissions for any Discord user. Bot Admins can use /genkeys and change Bot status/RPC.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {
