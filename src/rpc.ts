@@ -75,22 +75,19 @@ export const RPC_PRESETS: Record<
 > = {
 	gta6: {
 		label: 'GTA VI',
-		description: 'Playing Grand Theft Auto VI — Freemode • Leonida (4 of 32)',
+		description: 'Playing Grand Theft Auto VI (Authentic Game Profile)',
 		config: {
 			mode: 'game',
 			applicationId: '1445160676522856458',
 			name: 'Grand Theft Auto VI',
-			details: 'Freemode • Vice City / Leonida',
-			state: 'In Online Session',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Grand_Theft_Auto_VI_logo.png/512px-Grand_Theft_Auto_VI_logo.png',
+				'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/271590/1e72f87eb927fa1485e68aefaff23c7fd7178251.jpg',
 			largeImageText: 'Grand Theft Auto VI',
-			party: { id: 'gta6-session-1', size: [4, 32] },
 		},
 	},
 	gta6_troll: {
 		label: 'GTA6 Troll',
-		description: 'Playing Grand Theft Auto VI — Multiplayer Beta w/ game logo',
+		description: 'Playing Grand Theft Auto VI — Multiplayer Mode (8 of 32)',
 		config: {
 			mode: 'game',
 			applicationId: '1540711673889824928',
@@ -99,8 +96,8 @@ export const RPC_PRESETS: Record<
 			state: 'In Online Lobby',
 			largeImageKey: 'gamelogo',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Grand_Theft_Auto_VI_logo.png/512px-Grand_Theft_Auto_VI_logo.png',
-			largeImageText: 'Grand Theft Auto VI • v0.861 Beta',
+				'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/271590/1e72f87eb927fa1485e68aefaff23c7fd7178251.jpg',
+			largeImageText: 'Grand Theft Auto VI',
 			party: { id: 'gta6-beta-1', size: [8, 32] },
 			buttons: [
 				{ label: 'Get GTA VI', url: 'https://aka.ms/confidential' },
@@ -110,60 +107,57 @@ export const RPC_PRESETS: Record<
 	},
 	minecraft: {
 		label: 'Minecraft',
-		description: 'Playing Minecraft — Survival SMP (3 of 20)',
+		description: 'Playing Minecraft — Playing Multiplayer',
 		config: {
 			mode: 'game',
 			applicationId: '1402418491272986635',
 			name: 'Minecraft',
-			details: 'Playing Survival SMP',
-			state: 'In the Overworld',
+			details: 'Playing Multiplayer',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/en/5/51/Minecraft_cover.png',
-			largeImageText: 'Minecraft: Java Edition',
-			party: { id: 'mc-smp-1', size: [3, 20] },
+				'https://raw.githubusercontent.com/PrismarineJS/minecraft-assets/master/data/1.20.2/blocks/grass_block_side.png',
+			largeImageText: 'Minecraft',
 		},
 	},
 	valorant: {
 		label: 'VALORANT',
-		description: 'Playing VALORANT — Competitive • Ascent (2 of 5)',
+		description: 'Playing VALORANT — Competitive (2 of 5)',
 		config: {
 			mode: 'game',
 			applicationId: '700136079562375258',
 			name: 'VALORANT',
-			details: 'Competitive • Ascent',
-			state: 'In a Party',
+			details: 'Competitive',
+			state: 'In Game',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Valorant_logo_-_pink_color_version.svg/512px-Valorant_logo_-_pink_color_version.svg.png',
+				'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/730/69f7ebe2735c366c65c0b33dae00e12dc40edbe4.jpg',
 			largeImageText: 'VALORANT',
 			party: { id: 'val-party-1', size: [2, 5] },
 		},
 	},
 	dota2: {
 		label: 'Dota 2',
-		description: 'Playing Dota 2 — Ranked All Pick (5 of 10)',
+		description: 'Playing Dota 2 — All Pick (5 of 10)',
 		config: {
 			mode: 'game',
 			applicationId: '356875988589740042',
 			name: 'Dota 2',
-			details: 'Ranked All Pick',
-			state: 'In a Match',
+			details: 'All Pick',
+			state: 'Playing Match',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Dota_2_Logo.png/512px-Dota_2_Logo.png',
+				'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/570/0bbb630d63262dd66d2fdd0f7d37e8661a410075.jpg',
 			largeImageText: 'Dota 2',
 			party: { id: 'dota-match-1', size: [5, 10] },
 		},
 	},
 	terraria: {
 		label: 'Terraria',
-		description: 'Playing Terraria — Master Mode World',
+		description: 'Playing Terraria — Playing Singleplayer',
 		config: {
 			mode: 'game',
 			applicationId: '1402418344912752671',
 			name: 'Terraria',
-			details: 'Master Mode World',
-			state: 'In the game',
+			details: 'Playing Singleplayer',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/en/1/1a/Terraria_Steam_artwork.jpg',
+				'https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/105600/858961e95fbf869f136e42143d6b47524041c0aa.jpg',
 			largeImageText: 'Terraria',
 		},
 	},
@@ -176,7 +170,7 @@ export const RPC_PRESETS: Record<
 			details: 'Blinding Lights',
 			state: 'The Weeknd',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/Spotify_icon.svg/512px-Spotify_icon.svg.png',
+				'https://i.scdn.co/image/ab67616d0000b2738863bc11d2aa12b54f5aeb36',
 			largeImageText: 'After Hours',
 		},
 	},
@@ -187,11 +181,11 @@ export const RPC_PRESETS: Record<
 			mode: 'twitch',
 			applicationId: '1445160676522856458',
 			name: 'Twitch',
-			details: 'Playing Grand Theft Auto VI',
+			details: 'Grand Theft Auto VI',
 			state: 'Live on Twitch',
-			url: 'https://www.twitch.tv/discord',
+			url: 'https://www.twitch.tv/rockstargames',
 			largeImageUrl:
-				'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Twitch_Glitch_Logo_Purple.svg/512px-Twitch_Glitch_Logo_Purple.svg.png',
+				'https://static-cdn.jtvnw.net/jtv_user_pictures/8a6381c7-d0c0-4576-b179-38bd5ce1d6af-profile_image-300x300.png',
 			largeImageText: 'Live on Twitch',
 		},
 	},

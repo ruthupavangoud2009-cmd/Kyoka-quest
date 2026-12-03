@@ -868,7 +868,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		const twitchCfg = buildPresetRpcConfig('twitch', { target: 'user' })!;
 		const resolvedTwitch = await resolveExternalRpcAssets(twitchCfg);
-		assert.equal(resolvedTwitch.largeImageKey, 'twitch:discord');
+		assert.equal(resolvedTwitch.largeImageKey, 'twitch:rockstargames');
 	} finally {
 		db.close();
 		fs.rmSync(tmpDir, { recursive: true, force: true });
