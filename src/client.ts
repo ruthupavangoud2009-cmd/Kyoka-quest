@@ -1,8 +1,22 @@
-import { Client, APIGatewayBotInfo, WebhooksAPI } from '@discordjs/core';
+import {
+	Client,
+	APIGatewayBotInfo,
+	WebhooksAPI,
+	GatewayDispatchEvents,
+} from '@discordjs/core';
 import { RequestInit } from 'undici';
 import { REST, DefaultRestOptions, ResponseLike } from '@discordjs/rest';
-import { WebSocketManager, WebSocketShard } from '@discordjs/ws';
-import { GatewaySendPayload, GatewayOpcodes } from 'discord-api-types/v10';
+import {
+	WebSocketManager,
+	WebSocketShard,
+	WebSocketShardEvents,
+} from '@discordjs/ws';
+import {
+	GatewaySendPayload,
+	GatewayOpcodes,
+	PresenceUpdateStatus,
+	ActivityType,
+} from 'discord-api-types/v10';
 import { QuestManager } from './questManager';
 import { AllQuestsResponse } from './interface';
 import { Constants } from './constants';
@@ -65,6 +79,17 @@ export class ClientQuest extends Client {
 			intents: 0,
 			rest,
 			readyTimeout: 120_000,
+			initialPresence: {
+				status: PresenceUpdateStatus.Online,
+				since: null,
+				activities: [
+					{
+						name: 'Kyoka Quest • 24/7',
+						type: ActivityType.Watching,
+					},
+				],
+				afk: false,
+			},
 		});
 		gateway.fetchGatewayInformation = (
 			force?: boolean,
@@ -82,16 +107,21 @@ export class ClientQuest extends Client {
 		};
 		super({ rest, gateway });
 		this.websocketManager = gateway;
-		gateway.on('error', () => null);
+		gateway.on(WebSocketShardEvents.Error, (err: any) => {
+			console.error(
+				'[Kyoka Quest] Gateway Error:',
+				err?.error?.message || err?.message || err,
+			);
+		});
+		gateway.on('error', (err: any) => {
+			console.error('[Kyoka Quest] WebSocket Error:', err?.message || err);
+		});
 	}
 	connect() {
 		return Promise.allSettled([
 			Utils.updateLatestBuildVersion(),
 			this.setupWebhook(),
-		]).then(() => this.websocketManager.connect()).catch((e) => {
-			console.error('Error during client connection:', e.message);
-			return this.sendWebhookMessage('Error during client connection: ' + e.message);
-		});
+		]).then(() => this.websocketManager.connect());
 	}
 	destroy() {
 		return this.websocketManager.destroy();

@@ -67,8 +67,9 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 	const srv = startKyokaServer(
 		db,
 		{
-			status: 'idle',
-			currentTask: 'Waiting for next quest check',
+			status: 'online',
+			discordConnected: true,
+			currentTask: 'Online 24/7 • Monitoring quests',
 			nextCycleAt: '2026-12-03T12:30:00.000Z',
 			lastError: null,
 			bootedAt: Date.now() - 5000,
@@ -90,7 +91,8 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		const healthJson = (await healthRes.json()) as any;
 		assert.equal(healthJson.ok, true);
 		assert.equal(healthJson.bot, 'Kyoka Quest');
-		assert.equal(healthJson.status, 'idle');
+		assert.equal(healthJson.status, 'online');
+		assert.equal(healthJson.discordConnected, true);
 
 		const statsRes = await fetch(`${baseUrl}/api/stats`);
 		assert.equal(statsRes.status, 200);
@@ -114,7 +116,9 @@ test('Project metadata, Render blueprint, and rebranding checks', () => {
 	const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 	const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 	assert.equal(pkg.name, 'kyoka-quest');
-	assert.ok(pkg.scripts.start.includes('--env-file-if-exists=.env'));
+	assert.equal(pkg.scripts.start, 'tsx bot.ts');
+	assert.ok(pkg.dependencies.tsx, 'tsx must be in dependencies for production Render builds');
+	assert.ok(pkg.dependencies['discord-api-types'], 'discord-api-types must be in dependencies');
 
 	const renderYaml = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
 	assert.ok(renderYaml.includes('name: kyoka-quest'));

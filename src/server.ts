@@ -2,7 +2,8 @@ import * as http from 'node:http';
 import type { KyokaDatabase } from './database';
 
 export interface ServerRuntimeStatus {
-	status: 'starting' | 'running_cycle' | 'idle' | 'error';
+	status: 'starting' | 'online' | 'running_cycle' | 'idle' | 'error';
+	discordConnected: boolean;
 	currentTask: string;
 	nextCycleAt: string | null;
 	lastError: string | null;
@@ -31,6 +32,7 @@ export function startKyokaServer(
 				ok: true,
 				bot: 'Kyoka Quest',
 				status: runtime.status,
+				discordConnected: runtime.discordConnected,
 				currentTask: runtime.currentTask,
 				uptimeSeconds: Math.floor((Date.now() - runtime.bootedAt) / 1000),
 				nextCycleAt: runtime.nextCycleAt,
@@ -60,7 +62,7 @@ export function startKyokaServer(
 		const uptimeSecs = Math.floor((Date.now() - runtime.bootedAt) / 1000);
 		const uptimeStr = `${Math.floor(uptimeSecs / 3600)}h ${Math.floor((uptimeSecs % 3600) / 60)}m ${uptimeSecs % 60}s`;
 		const statusColor =
-			runtime.status === 'running_cycle'
+			runtime.status === 'online' || runtime.status === 'running_cycle'
 				? '#57F287'
 				: runtime.status === 'error'
 					? '#ED4245'
@@ -111,14 +113,14 @@ export function startKyokaServer(
   <div class="card">
     <h1>⚡ Kyoka Quest</h1>
     <span class="pill">${escapeHtml(runtime.status.toUpperCase())}</span>
-    <span style="margin-left:10px;color:#b5bac1;">${escapeHtml(runtime.currentTask)}</span>
+    <span style="margin-left:10px;color:#b5bac1;">Discord Gateway: ${runtime.discordConnected ? '🟢 Connected Online' : '🔴 Disconnected'} • ${escapeHtml(runtime.currentTask)}</span>
     <div class="grid">
-      <div class="stat"><label>Account</label><strong>${escapeHtml(stats.last_username ? `@${stats.last_username}` : 'Not connected yet')}</strong></div>
+      <div class="stat"><label>Account</label><strong>${escapeHtml(stats.last_username ? `@${stats.last_username}` : 'Connecting...')}</strong></div>
       <div class="stat"><label>Uptime</label><strong>${escapeHtml(uptimeStr)}</strong></div>
       <div class="stat"><label>Quests Completed</label><strong>${stats.total_quests_completed}</strong></div>
       <div class="stat"><label>Total Cycles</label><strong>${stats.total_cycles}</strong></div>
       <div class="stat"><label>Database Engine</label><strong>${escapeHtml(stats.db_engine.toUpperCase())}</strong></div>
-      <div class="stat"><label>Next Quest Check</label><strong>${escapeHtml(runtime.nextCycleAt || 'Active / Once')}</strong></div>
+      <div class="stat"><label>Next Quest Check</label><strong>${escapeHtml(runtime.nextCycleAt || 'Active / Running')}</strong></div>
     </div>
   </div>
   <div class="card">
@@ -139,7 +141,6 @@ export function startKyokaServer(
 		console.log(`[Kyoka Quest] 24/7 HTTP Dashboard & /health listening on port ${port}`);
 	});
 
-	// Optional self-ping keepalive if RENDER_EXTERNAL_URL or KEEP_ALIVE_URL is set
 	const pingUrl = process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL;
 	let pingTimer: NodeJS.Timeout | null = null;
 	if (pingUrl) {
