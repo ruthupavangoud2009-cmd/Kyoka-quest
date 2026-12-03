@@ -1,0 +1,415 @@
+import { RPC_PRESETS, type RpcConfig, describeRpcConfig } from './rpc';
+import type { ServerRuntimeStatus } from './server';
+
+export const HELP_SELECT_ID = 'kyoka_help_select';
+export const HELP_TAB_PREFIX = 'kyoka_help:';
+export const MENU_CUSTOM_ID_PREFIX = 'kyoka_menu:';
+export const RPC_BTN_PREFIX = 'kyoka_rpc:';
+
+export type CommandCategory =
+	| 'Quests & Rewards'
+	| 'RPC & Presence'
+	| 'Account & Tokens'
+	| 'Utility & Status'
+	| 'Owner Only';
+
+export interface CommandDocEntry {
+	name: string;
+	category: CommandCategory;
+	usage: string;
+	prefixUsage: string;
+	summary: string;
+	details: string;
+	ownerOnly?: boolean;
+}
+
+export const COMMAND_DOCS: CommandDocEntry[] = [
+	{
+		name: 'help',
+		category: 'Utility & Status',
+		usage: '/help [command]',
+		prefixUsage: '{prefix}help [module|command]',
+		summary: 'Modular interactive hub for all Slash & Prefix commands',
+		details:
+			'Browse categorized modules via dropdown or buttons, or inspect detailed syntax and examples for any single command.',
+	},
+	{
+		name: 'quests',
+		category: 'Quests & Rewards',
+		usage: '/quests [include_excluded] [page]',
+		prefixUsage: '{prefix}quests [all] [page]',
+		summary: 'Scan ALL available, pending, and claimable quests (no limit)',
+		details:
+			'Lists every eligible quest with task type, reward, duration ETA, Prev/Next pagination, and 1-click Run & Claim buttons.',
+	},
+	{
+		name: 'run',
+		category: 'Quests & Rewards',
+		usage: '/run [quest] [include_excluded]',
+		prefixUsage: '{prefix}run [all|quest_id]',
+		summary: 'Run ALL eligible quests concurrently with unlimited queue',
+		details:
+			'Starts all uncompleted non-blacklisted quests (or one specific quest ID/name) with live /countdown timers and optional auto-claim.',
+	},
+	{
+		name: 'claim',
+		category: 'Quests & Rewards',
+		usage: '/claim',
+		prefixUsage: '{prefix}claim',
+		summary: 'Redeem all completed unclaimed Discord quest rewards now',
+		details:
+			'Checks completed quests whose rewards are unclaimed and calls /claim-reward (using YES_CAPTCHA_API_KEY if configured).',
+	},
+	{
+		name: 'countdown',
+		category: 'Quests & Rewards',
+		usage: '/countdown [page]',
+		prefixUsage: '{prefix}countdown [page]',
+		summary: 'Live progress bars & remaining timers for active quests',
+		details:
+			'Paginated live view of all running quests with visual progress bars, ETA countdown, rewards, and Refresh button.',
+	},
+	{
+		name: 'quest-info',
+		category: 'Quests & Rewards',
+		usage: '/quest-info <query>',
+		prefixUsage: '{prefix}questinfo <id|name>',
+		summary: 'Search built-in 41+ QUEST_DB catalog & saved history',
+		details:
+			'Finds quest metadata, default durations, and past SQLite execution logs without making rate-limited Discord API requests.',
+	},
+	{
+		name: 'script',
+		category: 'Quests & Rewards',
+		usage: '/script',
+		prefixUsage: '{prefix}script',
+		summary: 'Download Auto-Quest DevTools script (zero server token needed)',
+		details:
+			'Attaches kyoka-auto-quest.js (code.js) with guided Console instructions for running quests directly on your PC Discord client.',
+	},
+	{
+		name: 'rpc',
+		category: 'RPC & Presence',
+		usage: '/rpc [preset|mode|name|...]',
+		prefixUsage: '{prefix}rpc [preset <name>|game|spotify|twitch|off|desktop]',
+		summary: 'Rich Presence Studio (Minecraft, GTA6 Troll, Spotify, Twitch)',
+		details:
+			'Launch with no args for 1-click presets + Custom Modal Builder, export Desktop IPC JS with buttons, or set live Bot/User Gateway RPC.',
+		ownerOnly: true,
+	},
+	{
+		name: 'set-token',
+		category: 'Account & Tokens',
+		usage: '/set-token <token>',
+		prefixUsage: '{prefix}settoken <token> (DM recommended)',
+		summary: 'Privately save your Discord User token (AES-256-GCM encrypted)',
+		details:
+			'Validates a User session token (rejects Bot tokens), encrypts it in SQLite via ephemeral reply, and deletes accidental public prefix leaks.',
+	},
+	{
+		name: 'remove-token',
+		category: 'Account & Tokens',
+		usage: '/remove-token',
+		prefixUsage: '{prefix}removetoken',
+		summary: 'Delete your saved User token from Kyoka Quest',
+		details: 'Removes your encrypted User token record from SQLite immediately.',
+	},
+	{
+		name: 'ping',
+		category: 'Utility & Status',
+		usage: '/ping',
+		prefixUsage: '{prefix}ping',
+		summary: 'Latency, Gateway state, active prefix, RPC & uptime',
+		details:
+			'Checks REST roundtrip ms, Discord Gateway status, active prefix, scan interval, DB engine, and uptime.',
+	},
+	{
+		name: 'stats',
+		category: 'Utility & Status',
+		usage: '/stats [page]',
+		prefixUsage: '{prefix}stats [page]',
+		summary: 'All-time persisted stats & paginated quest history',
+		details:
+			'Displays total completed quests, cycle count, saved accounts, auto-claim/excluded toggles, and paginated quest history.',
+	},
+	{
+		name: 'owner',
+		category: 'Owner Only',
+		usage: '/owner <action> [value] [extra]',
+		prefixUsage: '{prefix}owner <action> [value] (or {prefix}prefix, {prefix}interval, {prefix}runall)',
+		summary: 'Owner controls: prefix, interval, runall, blacklist, ban, sync',
+		details:
+			'Control dynamic prefix, scan interval (0=pause, >=1m), excluded toggle, auto-claim, quest skips, user bans, co-owners, slash sync, and DB reset.',
+		ownerOnly: true,
+	},
+];
+
+interface ModuleMeta {
+	key: string;
+	category: CommandCategory | 'Overview';
+	label: string;
+	emoji: string;
+	color: number;
+	tagline: string;
+}
+
+export const HELP_MODULES: Record<string, ModuleMeta> = {
+	overview: {
+		key: 'overview',
+		category: 'Overview',
+		label: 'Overview Hub',
+		emoji: '🧭',
+		color: 0x5865f2,
+		tagline: 'Quick-Start Guide, Live Telemetry & Full Module Directory',
+	},
+	quests: {
+		key: 'quests',
+		category: 'Quests & Rewards',
+		label: 'Quests & Rewards',
+		emoji: '🎯',
+		color: 0x57f287,
+		tagline: 'Unlimited Quest Discovery, Execution, Rewards & Live Timers',
+	},
+	rpc: {
+		key: 'rpc',
+		category: 'RPC & Presence',
+		label: 'RPC & Presence',
+		emoji: '🎮',
+		color: 0x9b59b6,
+		tagline: 'Minecraft, GTA6 Troll, Dota 2, Spotify & Twitch Rich Presence',
+	},
+	account: {
+		key: 'account',
+		category: 'Account & Tokens',
+		label: 'Account & Tokens',
+		emoji: '🔐',
+		color: 0x1abc9c,
+		tagline: 'Encrypted User Session Storage & Zero-Token Privacy Controls',
+	},
+	utility: {
+		key: 'utility',
+		category: 'Utility & Status',
+		label: 'Utility & Stats',
+		emoji: '📊',
+		color: 0x3498db,
+		tagline: 'Diagnostics, Persisted SQLite Stats, & Help Explorer',
+	},
+	owner: {
+		key: 'owner',
+		category: 'Owner Only',
+		label: 'Owner Controls',
+		emoji: '👑',
+		color: 0xf1c40f,
+		tagline: 'Admin Prefix, Interval, Blacklists, Bans, Multi-Account Sweeps',
+	},
+};
+
+export function normalizeHelpTabKey(raw: string | undefined): string {
+	const k = String(raw || 'overview').trim().toLowerCase().replace(/^\//, '');
+	const aliases: Record<string, string> = {
+		all: 'overview',
+		home: 'overview',
+		menu: 'overview',
+		quest: 'quests',
+		rewards: 'quests',
+		presence: 'rpc',
+		status: 'rpc',
+		tokens: 'account',
+		token: 'account',
+		utils: 'utility',
+		util: 'utility',
+		admin: 'owner',
+	};
+	return HELP_MODULES[k] ? k : aliases[k] || k;
+}
+
+export function buildModularHelpComponents(activeKey: string): any[] {
+	return [
+		{
+			type: 1,
+			components: [
+				{
+					type: 3, // StringSelect
+					custom_id: HELP_SELECT_ID,
+					placeholder: 'Choose a Kyoka Quest module to explore...',
+					options: Object.values(HELP_MODULES).map((m) => ({
+						label: `${m.emoji} ${m.label}`,
+						value: m.key,
+						description: m.tagline.slice(0, 100),
+						default: m.key === activeKey,
+					})),
+				},
+			],
+		},
+		{
+			type: 1,
+			components: [
+				{
+					type: 2,
+					style: activeKey === 'overview' ? 1 : 2,
+					label: 'Hub',
+					custom_id: `${HELP_TAB_PREFIX}overview`,
+				},
+				{
+					type: 2,
+					style: activeKey === 'quests' ? 1 : 2,
+					label: 'Quests',
+					custom_id: `${HELP_TAB_PREFIX}quests`,
+				},
+				{
+					type: 2,
+					style: activeKey === 'rpc' ? 1 : 2,
+					label: 'RPC Studio',
+					custom_id: `${HELP_TAB_PREFIX}rpc`,
+				},
+				{
+					type: 2,
+					style: 3,
+					label: 'Scan Quests',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}quests`,
+				},
+				{
+					type: 2,
+					style: 2,
+					label: 'Live Countdown',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown`,
+				},
+			],
+		},
+	];
+}
+
+function formatTreeCommand(c: CommandDocEntry, prefix: string): string {
+	const pfx = c.prefixUsage.replace(/\{prefix\}/g, prefix);
+	const tag = c.ownerOnly ? ' `OWNER`' : '';
+	return `┣ **${c.usage}** • \`${pfx}\`${tag}\n┗ _${c.summary}_`;
+}
+
+export function buildSingleCommandHelpEmbed(
+	doc: CommandDocEntry,
+	prefix: string,
+): Record<string, any> {
+	const pfx = doc.prefixUsage.replace(/\{prefix\}/g, prefix);
+	return {
+		title: `📖 Command Reference — /${doc.name}`,
+		color: doc.ownerOnly ? 0xf1c40f : 0x5865f2,
+		description: doc.summary,
+		fields: [
+			{ name: 'Slash Syntax', value: `\`${doc.usage}\``, inline: true },
+			{ name: 'Prefix Syntax', value: `\`${pfx}\``, inline: true },
+			{ name: 'Module', value: doc.category, inline: true },
+			{ name: 'How It Works', value: doc.details, inline: false },
+		],
+		footer: {
+			text: `Prefix: ${prefix} | Switch modules anytime using the dropdown menu below`,
+		},
+	};
+}
+
+export function buildModuleHelpEmbed(params: {
+	tabKey: string;
+	prefix: string;
+	applicationId: string;
+	runtime: ServerRuntimeStatus;
+	configuredAccounts: number;
+	intervalMinutes: number;
+	rpcConfig: RpcConfig;
+}): Record<string, any> {
+	const mod = HELP_MODULES[params.tabKey] || HELP_MODULES.overview;
+	const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${params.applicationId}&permissions=2147534848&scope=bot%20applications.commands`;
+	const activeRunning = (params.runtime.activeQuests || []).filter(
+		(q) => q.status === 'Running',
+	).length;
+
+	if (mod.key === 'overview') {
+		return {
+			title: `⚡ Kyoka Quest — Command Hub (${COMMAND_DOCS.length} Commands)`,
+			color: mod.color,
+			description:
+				`┏ **Dual Input:** Slash (\`/\`) **&** Prefix (\`${params.prefix}\` or \`@mention\`)\n` +
+				`┣ **Status:** ${params.runtime.discordConnected ? '🟢 Online 24/7' : '🔴 Reconnecting'} • **Active Quests:** ${activeRunning} • **Accounts:** ${params.configuredAccounts}\n` +
+				`┗ **RPC:** ${describeRpcConfig(params.rpcConfig)}`,
+			fields: [
+				{
+					name: '🧭 3-Step Guided Setup',
+					value: [
+						`**1.** Authenticate safely with \`/set-token\` *(or use \`/script\` for DevTools zero-token)*`,
+						`**2.** Run \`/quests\` or \`/run\` to complete **all quests (no limit)** + \`/countdown\``,
+						`**3.** Open \`/rpc\` to launch **Minecraft, GTA6 Troll, Spotify, or Twitch** Rich Presence!`,
+					].join('\n'),
+				},
+				{
+					name: '🎯 Quests & Rewards',
+					value: '`/quests` • `/run` • `/claim` • `/countdown` • `/quest-info` • `/script`',
+					inline: true,
+				},
+				{
+					name: '🎮 RPC Studio',
+					value: '`/rpc` *(Interactive presets, modal wizard & desktop IPC)*',
+					inline: true,
+				},
+				{
+					name: '🔐 Tokens & Utility',
+					value: '`/set-token` • `/remove-token` • `/ping` • `/stats` • `/help`',
+					inline: true,
+				},
+				{
+					name: '👑 Owner Admin Shortcuts',
+					value: `\`/owner\` • \`${params.prefix}prefix\` • \`${params.prefix}interval\` • \`${params.prefix}runall\` • \`${params.prefix}sync\``,
+					inline: false,
+				},
+				{
+					name: '🔗 Bot Permissions',
+					value: `Missing \`/\` commands in another server? [Re-invite with applications.commands](${inviteUrl})`,
+					inline: false,
+				},
+			],
+			footer: {
+				text: `Select any module from the dropdown menu below • Interval: ${params.intervalMinutes}m`,
+			},
+		};
+	}
+
+	const entries = COMMAND_DOCS.filter((c) => c.category === mod.category);
+	const fields: any[] = [];
+
+	if (mod.key === 'rpc') {
+		fields.push({
+			name: '🔥 1-Click Presets (Custom Status + GTA6 Troll + RPC)',
+			value: Object.entries(RPC_PRESETS)
+				.map(([k, v]) => `\`${k}\` — **${v.label}**`)
+				.join(' • '),
+		});
+		fields.push({
+			name: '💻 Usage Examples',
+			value: [
+				`\`${params.prefix}rpc\` — Open interactive preset studio & custom modal wizard`,
+				`\`${params.prefix}rpc preset gta6_troll\` — Launch GTA VI Multiplayer Mode preset`,
+				`\`${params.prefix}rpc spotify "Starboy" "The Weeknd"\` — Listening RPC`,
+				`\`${params.prefix}rpc desktop\` — Download local Desktop IPC script w/ clickable buttons`,
+			].join('\n'),
+		});
+	} else if (mod.key === 'owner') {
+		fields.push({
+			name: '⚡ Fast Prefix Shortcuts & Owner Actions',
+			value: [
+				`\`${params.prefix}prefix !\` — Change prefix • \`${params.prefix}interval 5\` — Scan speed (\`0\` pauses)`,
+				`\`${params.prefix}runall\` — Run all accounts • \`${params.prefix}owner skip <id>\` — Blacklist quest`,
+				`\`${params.prefix}owner gatetext .gg/kyoka\` • \`${params.prefix}owner gate off\` — Status/Bio lock`,
+				`\`${params.prefix}owner botadmin add <uid>\` — Admin status access • \`${params.prefix}owner ban <uid>\` • \`${params.prefix}sync\``,
+			].join('\n'),
+		});
+	}
+
+	return {
+		title: `${mod.emoji} ${mod.label} — Kyoka Quest Module`,
+		color: mod.color,
+		description:
+			`*${mod.tagline}*\n\n` +
+			entries.map((c) => formatTreeCommand(c, params.prefix)).join('\n\n'),
+		fields,
+		footer: {
+			text: `Prefix: ${params.prefix} | Tip: run /help command:<name> for deep reference`,
+		},
+	};
+}

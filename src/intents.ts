@@ -7,6 +7,7 @@ export interface DiscordAccountInfo {
 	userId: string;
 	username: string;
 	authorizedPrivilegedIntents: number;
+	ownerIds: string[];
 }
 
 export const DISCORD_INTENT_BITS: Record<string, number> = {
@@ -49,10 +50,29 @@ export const ALL_PRIVILEGED_INTENTS_MASK = Object.values(
 ).reduce((acc, bit) => acc | bit, 0);
 
 /**
- * Kyoka Quest uses REST endpoints (/quests/@me) and Ready dispatch only.
- * Zero Guild/Message/Privileged Gateway intents are needed.
+ * Kyoka Quest minimal REST-only intents (0) and unprivileged prefix intents (Guilds | GuildMessages | DirectMessages).
  */
 export const REQUIRED_KYOKA_QUEST_INTENTS = 0;
+
+export const BASE_BOT_PREFIX_INTENTS =
+	DISCORD_INTENT_BITS.Guilds |
+	DISCORD_INTENT_BITS.GuildMessages |
+	DISCORD_INTENT_BITS.DirectMessages;
+
+/**
+ * Select valid Bot Gateway intents: always enables unprivileged prefix/DM/mention intents,
+ * and adds MessageContent / GuildPresences ONLY when authorized on the Discord application.
+ */
+export function selectBotGatewayIntents(authorizedPrivilegedMask: number): number {
+	let intents = BASE_BOT_PREFIX_INTENTS;
+	if ((authorizedPrivilegedMask & PRIVILEGED_INTENT_BITS.MessageContent) !== 0) {
+		intents |= PRIVILEGED_INTENT_BITS.MessageContent;
+	}
+	if ((authorizedPrivilegedMask & PRIVILEGED_INTENT_BITS.GuildPresences) !== 0) {
+		intents |= PRIVILEGED_INTENT_BITS.GuildPresences;
+	}
+	return intents;
+}
 
 export interface IntentValidationResult {
 	valid: boolean;
@@ -222,6 +242,7 @@ export async function detectDiscordAccount(
 	if (botRes.ok) {
 		const user = (await botRes.json()) as any;
 		let authPrivMask = 0;
+		const ownerSet = new Set<string>();
 		try {
 			const appRes = await fetchImpl('https://discord.com/api/v10/applications/@me', {
 				headers: {
@@ -232,6 +253,13 @@ export async function detectDiscordAccount(
 			if (appRes.ok) {
 				const app = (await appRes.json()) as any;
 				authPrivMask = privilegedMaskFromAppFlags(Number(app?.flags || 0));
+				if (app?.owner?.id) ownerSet.add(String(app.owner.id));
+				if (app?.team?.owner_user_id) ownerSet.add(String(app.team.owner_user_id));
+				if (Array.isArray(app?.team?.members)) {
+					for (const member of app.team.members) {
+						if (member?.user?.id) ownerSet.add(String(member.user.id));
+					}
+				}
 			}
 		} catch {
 			// Ignore optional /applications/@me error
@@ -241,6 +269,7 @@ export async function detectDiscordAccount(
 			userId: String(user.id),
 			username: String(user.username || 'bot'),
 			authorizedPrivilegedIntents: authPrivMask,
+			ownerIds: Array.from(ownerSet),
 		};
 	}
 
@@ -253,11 +282,13 @@ export async function detectDiscordAccount(
 	});
 	if (userRes.ok) {
 		const user = (await userRes.json()) as any;
+		const userId = String(user.id);
 		return {
 			mode: user?.bot ? 'bot' : 'user',
-			userId: String(user.id),
+			userId,
 			username: String(user.username || 'user'),
 			authorizedPrivilegedIntents: 0,
+			ownerIds: user?.bot ? [] : [userId],
 		};
 	}
 

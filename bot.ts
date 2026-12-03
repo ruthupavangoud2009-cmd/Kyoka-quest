@@ -2,16 +2,29 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { GatewayDispatchEvents } from 'discord-api-types/v10';
 import { WebSocketShardEvents } from '@discordjs/ws';
+import { UserStatusBioStore } from './src/bioGate';
 import { ClientQuest } from './src/client';
-import { KyokaDatabase } from './src/database';
-import { detectDiscordAccount, REQUIRED_KYOKA_QUEST_INTENTS } from './src/intents';
-import { handleInteraction, registerSlashCommands } from './src/commands';
 import {
+	type CommandRuntimeContext,
+	handleInteraction,
+	registerSlashCommands,
+} from './src/commands';
+import { KyokaDatabase } from './src/database';
+import {
+	PRIVILEGED_INTENT_BITS,
+	REQUIRED_KYOKA_QUEST_INTENTS,
+	detectDiscordAccount,
+	selectBotGatewayIntents,
+} from './src/intents';
+import { handlePrefixMessage } from './src/prefix';
+import {
+	claimQuestsForUserToken,
 	executeQuestsForUserToken,
 	executeQuestsOnUserClient,
 	isUserRunActive,
 	scanQuestsForUserToken,
 } from './src/questRunner';
+import { type RpcConfig, applyGatewayPresence } from './src/rpc';
 import { startKyokaServer, type ServerRuntimeStatus } from './src/server';
 
 const BOT_NAME = 'Kyoka Quest';
@@ -69,12 +82,6 @@ const runOnce =
 	process.env.GITHUB_ACTIONS === 'true' ||
 	process.env.KEEP_ALIVE === 'false';
 
-const intervalMinutes = Math.max(
-	5,
-	Number(process.env.QUEST_CHECK_INTERVAL_MINUTES) || 30,
-);
-const intervalMs = intervalMinutes * 60 * 1000;
-
 const runtime: ServerRuntimeStatus = {
 	status: 'starting',
 	discordConnected: false,
@@ -90,16 +97,7 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function processCycle(
-	client: ClientQuest,
-	db: KyokaDatabase,
-): Promise<void> {
-	if (client.accountMode === 'user') {
-		await executeQuestsOnUserClient(client, db, runtime);
-		return;
-	}
-
-	// Hybrid Bot Mode: automate quests for USER_TOKEN and/or saved /set-token accounts
+function collectCandidateUserTokens(db: KyokaDatabase): string[] {
 	const candidateTokens: string[] = [];
 	const seenTokens = new Set<string>();
 
@@ -117,17 +115,40 @@ async function processCycle(
 			candidateTokens.push(saved.token);
 		}
 	}
+	return candidateTokens;
+}
 
-	if (candidateTokens.length === 0) {
-		runtime.status = 'online';
-		runtime.currentTask =
-			'Online 24/7 • Slash commands active (use /set-token or /script)';
-		return;
+async function runAllConfiguredAccounts(
+	client: ClientQuest,
+	db: KyokaDatabase,
+): Promise<{ accountsRun: number; totalCompleted: number; summary: string }> {
+	if (client.accountMode === 'user') {
+		const res = await executeQuestsOnUserClient(client, db, runtime);
+		return {
+			accountsRun: 1,
+			totalCompleted: res.questsCompleted,
+			summary: res.summary,
+		};
 	}
 
+	const candidateTokens = collectCandidateUserTokens(db);
+	if (candidateTokens.length === 0) {
+		runtime.status = 'online';
+		runtime.currentTask = `Online 24/7 • Prefix ${db.getPrefix()} & Slash commands active`;
+		return {
+			accountsRun: 0,
+			totalCompleted: 0,
+			summary: 'No USER_TOKEN or /set-token accounts configured.',
+		};
+	}
+
+	let accountsRun = 0;
+	let totalCompleted = 0;
 	for (const userTok of candidateTokens) {
 		try {
-			await executeQuestsForUserToken(userTok, db, runtime);
+			const res = await executeQuestsForUserToken(userTok, db, runtime);
+			accountsRun++;
+			totalCompleted += res.questsCompleted;
 		} catch (err: any) {
 			console.warn(
 				`[${BOT_NAME}] Hybrid user quest cycle warning:`,
@@ -135,141 +156,258 @@ async function processCycle(
 			);
 		}
 	}
-}
-
-async function connectAndAwaitReady(
-	token: string,
-	db: KyokaDatabase,
-): Promise<ClientQuest> {
-	runtime.currentTask = 'Validating Discord token & Gateway intents...';
-	const account = await detectDiscordAccount(token);
-	runtime.accountMode = account.mode;
-	console.log(
-		`[${BOT_NAME}] Account verified: @${account.username} (${account.userId}) | Type: ${account.mode.toUpperCase()}`,
-	);
-
-	const client = new ClientQuest(token, {
-		mode: account.mode,
-		authorizedPrivilegedIntents: account.authorizedPrivilegedIntents,
-		requestedIntents: REQUIRED_KYOKA_QUEST_INTENTS,
-	});
-
-	if (account.mode === 'bot') {
-		const fallbackAppId = account.userId;
-		client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
-			void handleInteraction(client, data, {
-				db,
-				runtime,
-				applicationId: String((data as any)?.application_id || fallbackAppId),
-				getEnvUserToken,
-				detectAccount: detectDiscordAccount,
-				scanQuests: scanQuestsForUserToken,
-				executeQuests: executeQuestsForUserToken,
-				isRunActive: isUserRunActive,
-			});
-		});
-	}
-
-	await new Promise<void>((resolve, reject) => {
-		let settled = false;
-		let lastGatewayErr: string | null = null;
-		const finish = (err?: Error) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(safetyTimeout);
-			if (err) reject(err);
-			else resolve();
-		};
-
-		const safetyTimeout = setTimeout(() => {
-			finish(
-				new Error(
-					'Timed out waiting 90s for Discord Gateway Ready event. Check TOKEN validity.',
-				),
-			);
-		}, 90_000);
-
-		client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
-			runtime.discordConnected = true;
-			runtime.status = 'online';
-			runtime.lastError = null;
-			db.setSetting('last_user_id', data.user.id);
-			db.setSetting('last_username', data.user.username);
-
-			if (account.mode === 'bot') {
-				const appId = String(
-					(data as any).application?.id || account.userId,
-				);
-				try {
-					runtime.registeredCommands = await registerSlashCommands(
-						client,
-						appId,
-					);
-				} catch (cmdErr: any) {
-					console.error(
-						`[${BOT_NAME}] Slash command sync error:`,
-						cmdErr?.message || cmdErr,
-					);
-				}
-			}
-
-			if (process.env.GITHUB_ACTIONS === 'true') {
-				console.log(`[${BOT_NAME}] Logged in!`);
-			} else {
-				console.log(
-					`[${BOT_NAME}] Online 24/7 as @${data.user.username} (${data.user.id}) [${account.mode.toUpperCase()}]`,
-				);
-			}
-			finish();
-		});
-
-		client.websocketManager.on(WebSocketShardEvents.Error, (err: any) => {
-			const msg = err?.error?.message || err?.message || String(err);
-			lastGatewayErr = msg;
-		});
-
-		client.websocketManager.on(WebSocketShardEvents.Closed, (ev: any) => {
-			const code =
-				typeof ev === 'number'
-					? ev
-					: ev?.code ?? ev?.data?.code ?? 'unknown';
-			runtime.discordConnected = false;
-			if (!settled) {
-				const detail = lastGatewayErr ? ` (${lastGatewayErr})` : '';
-				finish(
-					new Error(
-						`Discord Gateway closed during login (code ${code})${detail}.`,
-					),
-				);
-			} else {
-				console.warn(
-					`[${BOT_NAME}] Discord Gateway disconnected (code ${code}). Will reconnect automatically.`,
-				);
-				runtime.status = 'error';
-				runtime.currentTask = 'Reconnecting to Discord Gateway...';
-			}
-		});
-
-		client.connect().catch((err) => {
-			finish(err instanceof Error ? err : new Error(String(err)));
-		});
-	});
-
-	return client;
+	return {
+		accountsRun,
+		totalCompleted,
+		summary: `Processed ${accountsRun}/${candidateTokens.length} account(s), completed ${totalCompleted} quest(s).`,
+	};
 }
 
 async function main() {
 	console.log(`⚡ Starting ${BOT_NAME}...`);
 	const db = new KyokaDatabase();
 	await db.init();
+	runtime.prefix = db.getPrefix();
+	runtime.rpcConfig = db.getRpcConfig();
 	const stats = db.getStats();
 	console.log(
-		`[${BOT_NAME}] Database ready (${stats.db_engine.toUpperCase()} @ ${stats.db_path}) | Past Completed: ${stats.total_quests_completed} | Past Cycles: ${stats.total_cycles}`,
+		`[${BOT_NAME}] Database ready (${stats.db_engine.toUpperCase()} @ ${stats.db_path}) | Past Completed: ${stats.total_quests_completed} | Prefix: ${runtime.prefix}`,
 	);
 
 	const web = runOnce ? null : startKyokaServer(db, runtime);
+	const statusBioStore = new UserStatusBioStore();
 	let activeClient: ClientQuest | null = null;
+	let userRpcClient: ClientQuest | null = null;
+	let activeOwnerIds: string[] = [];
 	let shuttingDown = false;
+	let reconnectRequested = false;
+
+	const destroyUserRpcClient = async () => {
+		if (userRpcClient) {
+			try {
+				await userRpcClient.destroy();
+			} catch {
+				// Ignore
+			}
+			userRpcClient = null;
+		}
+	};
+
+	const applyRpc = async (cfg: RpcConfig): Promise<void> => {
+		runtime.rpcConfig = cfg;
+		if (!activeClient) return;
+
+		if (activeClient.accountMode === 'bot' && cfg.target === 'user') {
+			if (!cfg.enabled || cfg.mode === 'off') {
+				await destroyUserRpcClient();
+				return;
+			}
+			const userToken = collectCandidateUserTokens(db)[0];
+			if (!userToken) {
+				throw new Error(
+					'Target "user" RPC requires USER_TOKEN env or a /set-token account.',
+				);
+			}
+			if (!userRpcClient) {
+				const rpcAcc = await detectDiscordAccount(userToken);
+				if (rpcAcc.mode !== 'user') {
+					throw new Error('RPC user target token is not a user session.');
+				}
+				const client = new ClientQuest(userToken, {
+					mode: 'user',
+					authorizedPrivilegedIntents: 0,
+					requestedIntents: 0,
+				});
+				await new Promise<void>((resolve, reject) => {
+					const timer = setTimeout(
+						() => reject(new Error('Timed out connecting User RPC client.')),
+						45_000,
+					);
+					client.once(GatewayDispatchEvents.Ready, () => {
+						clearTimeout(timer);
+						resolve();
+					});
+					client.connect().catch((err) => {
+						clearTimeout(timer);
+						reject(err);
+					});
+				});
+				userRpcClient = client;
+			}
+			await applyGatewayPresence(userRpcClient.websocketManager, cfg);
+			return;
+		}
+
+		await destroyUserRpcClient();
+		await applyGatewayPresence(activeClient.websocketManager, cfg);
+	};
+
+	const connectAndAwaitReady = async (token: string): Promise<ClientQuest> => {
+		runtime.currentTask = 'Validating Discord token & Gateway intents...';
+		const account = await detectDiscordAccount(token);
+		runtime.accountMode = account.mode;
+		activeOwnerIds = account.ownerIds || [];
+
+		const requestedIntents =
+			account.mode === 'bot'
+				? selectBotGatewayIntents(account.authorizedPrivilegedIntents)
+				: REQUIRED_KYOKA_QUEST_INTENTS;
+
+		console.log(
+			`[${BOT_NAME}] Account verified: @${account.username} (${account.userId}) | Type: ${account.mode.toUpperCase()}`,
+		);
+		if (account.mode === 'bot') {
+			const hasMsgContent =
+				(requestedIntents & PRIVILEGED_INTENT_BITS.MessageContent) !== 0;
+			console.log(
+				hasMsgContent
+					? `[${BOT_NAME}] Prefix commands (${db.getPrefix()}) active in ALL server channels & DMs (Message Content Intent authorized).`
+					: `[${BOT_NAME}] Prefix commands (${db.getPrefix()}) active in DMs & @mentions (enable Message Content Intent in Discord Developer Portal for unmentioned channel prefix messages).`,
+			);
+		}
+
+		const client = new ClientQuest(token, {
+			mode: account.mode,
+			authorizedPrivilegedIntents: account.authorizedPrivilegedIntents,
+			requestedIntents,
+		});
+
+		const makeCommandContext = (appId: string): CommandRuntimeContext => ({
+			db,
+			runtime,
+			applicationId: appId,
+			accountMode: account.mode,
+			getEnvUserToken,
+			getStaticOwnerIds: () => activeOwnerIds,
+			detectAccount: detectDiscordAccount,
+			scanQuests: scanQuestsForUserToken,
+			executeQuests: executeQuestsForUserToken,
+			claimQuests: claimQuestsForUserToken,
+			isRunActive: isUserRunActive,
+			applyRpc,
+			statusBioStore,
+			getBotToken: () => (account.mode === 'bot' ? token : ''),
+			syncCommands:
+				account.mode === 'bot'
+					? () => registerSlashCommands(client, appId)
+					: undefined,
+			requestReconnect: async () => {
+				reconnectRequested = true;
+			},
+			runAllAccounts: () => runAllConfiguredAccounts(client, db),
+		});
+
+		let resolvedAppId = account.userId;
+
+		if (account.mode === 'bot') {
+			client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
+				const appId = String((data as any)?.application_id || resolvedAppId);
+				void handleInteraction(client, data, makeCommandContext(appId));
+			});
+			client.on(GatewayDispatchEvents.PresenceUpdate, ({ data }) => {
+				statusBioStore.ingestPresence(data);
+			});
+			client.on(GatewayDispatchEvents.GuildCreate, ({ data }) => {
+				statusBioStore.ingestGuildCreate(data);
+			});
+		}
+
+		client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
+			void handlePrefixMessage(
+				client,
+				data,
+				makeCommandContext(resolvedAppId),
+				account.userId,
+			);
+		});
+
+		await new Promise<void>((resolve, reject) => {
+			let settled = false;
+			let lastGatewayErr: string | null = null;
+			const finish = (err?: Error) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(safetyTimeout);
+				if (err) reject(err);
+				else resolve();
+			};
+
+			const safetyTimeout = setTimeout(() => {
+				finish(
+					new Error(
+						'Timed out waiting 90s for Discord Gateway Ready event. Check TOKEN validity.',
+					),
+				);
+			}, 90_000);
+
+			client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
+				runtime.discordConnected = true;
+				runtime.status = 'online';
+				runtime.lastError = null;
+				db.setSetting('last_user_id', data.user.id);
+				db.setSetting('last_username', data.user.username);
+
+				if (account.mode === 'bot') {
+					resolvedAppId = String(
+						(data as any).application?.id || account.userId,
+					);
+					try {
+						runtime.registeredCommands = await registerSlashCommands(
+							client,
+							resolvedAppId,
+						);
+					} catch (cmdErr: any) {
+						console.error(
+							`[${BOT_NAME}] Slash command sync error:`,
+							cmdErr?.message || cmdErr,
+						);
+					}
+				}
+
+				if (process.env.GITHUB_ACTIONS === 'true') {
+					console.log(`[${BOT_NAME}] Logged in!`);
+				} else {
+					console.log(
+						`[${BOT_NAME}] Online 24/7 as @${data.user.username} (${data.user.id}) [${account.mode.toUpperCase()}]`,
+					);
+				}
+				finish();
+			});
+
+			client.websocketManager.on(WebSocketShardEvents.Error, (err: any) => {
+				const msg = err?.error?.message || err?.message || String(err);
+				lastGatewayErr = msg;
+			});
+
+			client.websocketManager.on(WebSocketShardEvents.Closed, (ev: any) => {
+				const code =
+					typeof ev === 'number'
+						? ev
+						: ev?.code ?? ev?.data?.code ?? 'unknown';
+				runtime.discordConnected = false;
+				if (!settled) {
+					const detail = lastGatewayErr ? ` (${lastGatewayErr})` : '';
+					finish(
+						new Error(
+							`Discord Gateway closed during login (code ${code})${detail}.`,
+						),
+					);
+				} else {
+					console.warn(
+						`[${BOT_NAME}] Discord Gateway disconnected (code ${code}). Will reconnect automatically.`,
+					);
+					runtime.status = 'error';
+					runtime.currentTask = 'Reconnecting to Discord Gateway...';
+				}
+			});
+
+			client.connect().catch((err) => {
+				finish(err instanceof Error ? err : new Error(String(err)));
+			});
+		});
+
+		return client;
+	};
 
 	const shutdown = async (signal: string) => {
 		if (shuttingDown) return;
@@ -277,6 +415,7 @@ async function main() {
 		console.log(
 			`[${BOT_NAME}] Received ${signal}. Saving database and shutting down...`,
 		);
+		await destroyUserRpcClient();
 		if (activeClient) {
 			try {
 				await activeClient.destroy();
@@ -315,9 +454,10 @@ async function main() {
 
 	if (runOnce) {
 		try {
-			activeClient = await connectAndAwaitReady(token, db);
-			await processCycle(activeClient, db);
+			activeClient = await connectAndAwaitReady(token);
+			await runAllConfiguredAccounts(activeClient, db);
 		} finally {
+			await destroyUserRpcClient();
 			if (activeClient) {
 				await activeClient.destroy().catch(() => {});
 			}
@@ -326,41 +466,63 @@ async function main() {
 		process.exit(0);
 	}
 
-	// Persistent 24/7 mode: keep Discord Gateway connected online continuously & auto-reconnect if dropped!
+	// Persistent 24/7 loop: keeps Gateway online, reapplies saved RPC, runs quests dynamically
 	while (!shuttingDown) {
 		try {
-			if (!activeClient || !runtime.discordConnected) {
+			if (!activeClient || !runtime.discordConnected || reconnectRequested) {
+				reconnectRequested = false;
+				await destroyUserRpcClient();
 				if (activeClient) {
 					await activeClient.destroy().catch(() => {});
 					activeClient = null;
 				}
 				runtime.status = 'starting';
 				runtime.currentTask = 'Connecting to Discord Gateway...';
-				activeClient = await connectAndAwaitReady(token, db);
+				activeClient = await connectAndAwaitReady(token);
+
+				const savedRpc = db.getRpcConfig();
+				if (savedRpc.enabled && savedRpc.mode !== 'off') {
+					await applyRpc(savedRpc).catch((rpcErr) => {
+						console.warn(
+							`[${BOT_NAME}] Could not restore saved RPC:`,
+							rpcErr?.message || rpcErr,
+						);
+					});
+				}
 			}
 
-			await processCycle(activeClient, db);
+			const intervalMinutes = db.getCheckIntervalMinutes();
+			if (intervalMinutes > 0) {
+				await runAllConfiguredAccounts(activeClient, db);
+			} else {
+				runtime.status = 'online';
+				runtime.currentTask = `Online 24/7 (auto-scan paused) • Prefix ${db.getPrefix()}`;
+			}
 			if (shuttingDown) break;
 
-			const nextTime = new Date(Date.now() + intervalMs);
+			const sleepMinutes = Math.max(1, db.getCheckIntervalMinutes() || 5);
+			const nextTime = new Date(Date.now() + sleepMinutes * 60_000);
 			runtime.status = runtime.discordConnected ? 'online' : 'idle';
-			runtime.nextCycleAt = nextTime.toISOString();
+			runtime.nextCycleAt =
+				db.getCheckIntervalMinutes() === 0
+					? 'Paused (manual /run only)'
+					: nextTime.toISOString();
 			runtime.currentTask =
 				activeClient.accountMode === 'bot'
-					? `Online 24/7 • ${(runtime.registeredCommands || []).length} slash cmd(s) active`
-					: `Online 24/7 • Next quest scan in ${intervalMinutes}m`;
+					? `Online 24/7 • Prefix ${db.getPrefix()} & ${(runtime.registeredCommands || []).length} / cmds`
+					: `Online 24/7 • Next quest scan in ${sleepMinutes}m`;
 			console.log(
-				`[${BOT_NAME}] Staying ONLINE 24/7. Next cycle at ${runtime.nextCycleAt}...`,
+				`[${BOT_NAME}] Staying ONLINE 24/7. Next cycle check at ${runtime.nextCycleAt}...`,
 			);
 
-			// Wake early if Discord disconnects while sleeping
-			const endWait = Date.now() + intervalMs;
+			const endWait = Date.now() + sleepMinutes * 60_000;
 			while (
 				!shuttingDown &&
+				!reconnectRequested &&
 				runtime.discordConnected &&
 				Date.now() < endWait
 			) {
-				await sleep(Math.min(10_000, endWait - Date.now()));
+				await sleep(Math.min(5_000, endWait - Date.now()));
 			}
 		} catch (err: any) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -377,6 +539,7 @@ async function main() {
 			runtime.lastError = msg;
 			runtime.currentTask = `Connection error (${msg}). Retrying in ${retrySeconds}s...`;
 			console.error(`[${BOT_NAME}] Connection error:`, msg);
+			await destroyUserRpcClient();
 			if (activeClient) {
 				await activeClient.destroy().catch(() => {});
 				activeClient = null;

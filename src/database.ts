@@ -1,6 +1,11 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import {
+	defaultStatusGateConfig,
+	type StatusGateConfig,
+} from './bioGate';
+import { defaultRpcConfig, type RpcConfig } from './rpc';
 
 export interface QuestRecord {
 	quest_id: string;
@@ -625,6 +630,208 @@ export class KyokaDatabase {
 		} catch {
 			return false;
 		}
+	}
+
+	getPrefix(): string {
+		const saved = this.getSetting('bot_prefix');
+		if (saved) return saved;
+		const botEnv = (process.env.BOT_PREFIX || '').trim();
+		if (botEnv) return botEnv;
+		const legacyEnv = (process.env.PREFIX || '').trim();
+		if (legacyEnv && !legacyEnv.includes('/') && legacyEnv.length <= 6) {
+			return legacyEnv;
+		}
+		return 'k!';
+	}
+
+	setPrefix(prefix: string): void {
+		const clean = prefix.trim();
+		if (!clean || clean.length > 10) {
+			throw new Error('Prefix must be 1–10 non-whitespace characters.');
+		}
+		this.setSetting('bot_prefix', clean);
+	}
+
+	getCheckIntervalMinutes(): number {
+		const saved = this.getSetting('quest_interval_minutes');
+		if (saved !== null) {
+			const n = parseInt(saved, 10);
+			if (Number.isFinite(n) && n >= 0) return n;
+		}
+		const envVal = parseInt(process.env.QUEST_CHECK_INTERVAL_MINUTES || '30', 10);
+		return Number.isFinite(envVal) && envVal >= 1 ? envVal : 30;
+	}
+
+	setCheckIntervalMinutes(minutes: number): void {
+		const clean = Math.floor(minutes);
+		if (!Number.isFinite(clean) || clean < 0) {
+			throw new Error('Interval must be 0 (paused) or >= 1 minute.');
+		}
+		this.setSetting('quest_interval_minutes', String(clean));
+	}
+
+	getAutoClaim(): boolean {
+		const saved = this.getSetting('auto_claim_rewards');
+		if (saved !== null) return saved === 'true';
+		return (process.env.AUTO_CLAIM_REWARDS || '').toLowerCase() === 'true';
+	}
+
+	setAutoClaim(enabled: boolean): void {
+		this.setSetting('auto_claim_rewards', enabled ? 'true' : 'false');
+	}
+
+	getIncludeExcluded(): boolean {
+		const saved = this.getSetting('include_excluded_quests');
+		if (saved !== null) return saved === 'true';
+		return (process.env.INCLUDE_EXCLUDED_QUESTS || '').toLowerCase() === 'true';
+	}
+
+	setIncludeExcluded(enabled: boolean): void {
+		this.setSetting('include_excluded_quests', enabled ? 'true' : 'false');
+	}
+
+	getRpcConfig(): RpcConfig {
+		const raw = this.getSetting('rpc_config');
+		if (!raw) return defaultRpcConfig();
+		try {
+			return { ...defaultRpcConfig(), ...JSON.parse(raw) };
+		} catch {
+			return defaultRpcConfig();
+		}
+	}
+
+	setRpcConfig(config: RpcConfig): void {
+		this.setSetting(
+			'rpc_config',
+			JSON.stringify({ ...config, updatedAt: new Date().toISOString() }),
+		);
+	}
+
+	private getJsonListSetting(key: string): string[] {
+		return safeParseArray(this.getSetting(key));
+	}
+
+	private setJsonListSetting(key: string, items: string[]): void {
+		this.setSetting(key, JSON.stringify(Array.from(new Set(items.filter(Boolean)))));
+	}
+
+	getBlacklistedQuests(): string[] {
+		return this.getJsonListSetting('blacklisted_quests');
+	}
+
+	addBlacklistedQuest(questId: string): boolean {
+		const id = questId.trim();
+		const list = this.getBlacklistedQuests();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('blacklisted_quests', [...list, id]);
+		return true;
+	}
+
+	removeBlacklistedQuest(questId: string): boolean {
+		const id = questId.trim();
+		const list = this.getBlacklistedQuests();
+		const next = list.filter((q) => q !== id);
+		if (next.length === list.length) return false;
+		this.setJsonListSetting('blacklisted_quests', next);
+		return true;
+	}
+
+	getBannedUsers(): string[] {
+		return this.getJsonListSetting('banned_users');
+	}
+
+	isUserBanned(userId: string): boolean {
+		return this.getBannedUsers().includes(String(userId));
+	}
+
+	banUser(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getBannedUsers();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('banned_users', [...list, id]);
+		return true;
+	}
+
+	unbanUser(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getBannedUsers();
+		const next = list.filter((u) => u !== id);
+		if (next.length === list.length) return false;
+		this.setJsonListSetting('banned_users', next);
+		return true;
+	}
+
+	getExtraOwners(): string[] {
+		return this.getJsonListSetting('extra_owners');
+	}
+
+	addExtraOwner(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getExtraOwners();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('extra_owners', [...list, id]);
+		return true;
+	}
+
+	removeExtraOwner(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getExtraOwners();
+		const next = list.filter((u) => u !== id);
+		if (next.length === list.length) return false;
+		this.setJsonListSetting('extra_owners', next);
+		return true;
+	}
+
+	getAdmins(): string[] {
+		return this.getJsonListSetting('bot_admins');
+	}
+
+	addAdmin(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getAdmins();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('bot_admins', [...list, id]);
+		return true;
+	}
+
+	removeAdmin(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getAdmins();
+		const next = list.filter((u) => u !== id);
+		if (next.length === list.length) return false;
+		this.setJsonListSetting('bot_admins', next);
+		return true;
+	}
+
+	getStatusGate(): StatusGateConfig {
+		const raw = this.getSetting('status_gate_config');
+		if (!raw) return defaultStatusGateConfig();
+		try {
+			return { ...defaultStatusGateConfig(), ...JSON.parse(raw) };
+		} catch {
+			return defaultStatusGateConfig();
+		}
+	}
+
+	setStatusGate(config: StatusGateConfig): void {
+		this.setSetting(
+			'status_gate_config',
+			JSON.stringify({ ...config, updatedAt: new Date().toISOString() }),
+		);
+	}
+
+	clearQuestHistory(): void {
+		if (this.engine === 'sqlite' && this.sqliteDb) {
+			this.sqliteDb.exec('DELETE FROM quests; DELETE FROM cycle_logs;');
+		} else {
+			this.jsonData.quests = {};
+			this.jsonData.cycle_logs = [];
+		}
+		this.writeJsonSnapshot();
+	}
+
+	getAllQuests(limit = 500): QuestRecord[] {
+		return this.getRecentQuests(limit);
 	}
 
 	close(): void {

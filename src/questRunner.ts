@@ -17,12 +17,28 @@ export interface QuestScanResult {
 	completedQuests: ActiveQuestProgress[];
 }
 
+export interface QuestCycleOptions {
+	includeExcluded?: boolean;
+	questIdFilter?: string;
+	autoClaim?: boolean;
+}
+
 export interface QuestCycleOutcome {
 	questsFound: number;
 	questsCompleted: number;
 	questsFailed: number;
+	questsClaimed: number;
 	summary: string;
 	details: ActiveQuestProgress[];
+}
+
+export interface QuestClaimOutcome {
+	userId: string;
+	username: string;
+	claimableCount: number;
+	claimedCount: number;
+	failedCount: number;
+	details: string[];
 }
 
 async function createRestOnlyUserClient(userToken: string): Promise<{
@@ -50,19 +66,21 @@ export function isUserRunActive(userId: string): boolean {
 }
 
 /**
- * Fetch available Discord quests for a User token via REST without opening another Gateway WS.
+ * Fetch available Discord quests (no quest count limit) for a User token via REST.
  */
 export async function scanQuestsForUserToken(
 	userToken: string,
 	db: KyokaDatabase,
-	includeExcluded = false,
+	includeExcluded?: boolean,
 ): Promise<QuestScanResult> {
 	const { client, userId, username } = await createRestOnlyUserClient(userToken);
-	await client.fetchQuests(includeExcluded);
+	const fetchExcluded = includeExcluded ?? db.getIncludeExcluded();
+	await client.fetchQuests(fetchExcluded);
 	const manager = client.questManager!;
 
+	const skipIds = new Set<string>(db.getBlacklistedQuests());
 	const allQuests = manager.list();
-	const valid = manager.filterQuestsValidToDo();
+	const valid = manager.filterQuestsValidToDo(skipIds);
 	const claimable = manager.filterQuestsValidToRedeem();
 	const completed = manager.getCompleted();
 
@@ -90,13 +108,51 @@ export async function scanQuestsForUserToken(
 }
 
 /**
- * Execute all valid Discord quests on an initialized User ClientQuest and sync live countdowns & DB.
+ * Redeem all completed unclaimed quest rewards for a User token via REST.
+ */
+export async function claimQuestsForUserToken(
+	userToken: string,
+	db: KyokaDatabase,
+): Promise<QuestClaimOutcome> {
+	const { client, userId, username } = await createRestOnlyUserClient(userToken);
+	await client.fetchQuests(db.getIncludeExcluded());
+	const manager = client.questManager!;
+	const claimable = manager.filterQuestsValidToRedeem();
+	const details: string[] = [];
+	let claimedCount = 0;
+	let failedCount = 0;
+
+	for (const q of claimable) {
+		const meta = extractQuestDetails(q);
+		await manager.redeemQuest(q);
+		if (q.hasClaimedRewards()) {
+			claimedCount++;
+			details.push(`✅ Claimed **${meta.name}** (${meta.reward})`);
+		} else {
+			failedCount++;
+			details.push(`❌ Could not claim **${meta.name}** (may require captcha or desktop client)`);
+		}
+	}
+
+	return {
+		userId,
+		username,
+		claimableCount: claimable.length,
+		claimedCount,
+		failedCount,
+		details,
+	};
+}
+
+/**
+ * Execute ALL valid Discord quests (no artificial batch limit) on a User ClientQuest.
  */
 export async function executeQuestsOnUserClient(
 	client: ClientQuest,
 	db: KyokaDatabase,
 	runtime: ServerRuntimeStatus,
 	accountLabel?: string,
+	options: QuestCycleOptions = {},
 ): Promise<QuestCycleOutcome> {
 	const cycleId = db.startCycleLog();
 	runtime.status = 'running_cycle';
@@ -105,6 +161,7 @@ export async function executeQuestsOnUserClient(
 	let questsFound = 0;
 	let questsCompleted = 0;
 	let questsFailed = 0;
+	let questsClaimed = 0;
 	let summary = 'No valid quests available.';
 	let activeList: ActiveQuestProgress[] = [];
 
@@ -113,8 +170,20 @@ export async function executeQuestsOnUserClient(
 			? `Fetching quests for @${accountLabel}...`
 			: 'Fetching available Discord quests...';
 
-		await client.fetchQuests(false);
-		const questsValid = client.questManager!.filterQuestsValidToDo();
+		const includeExcluded = options.includeExcluded ?? db.getIncludeExcluded();
+		await client.fetchQuests(includeExcluded);
+		const skipIds = new Set<string>(db.getBlacklistedQuests());
+		let questsValid = client.questManager!.filterQuestsValidToDo(skipIds);
+
+		if (options.questIdFilter) {
+			const needle = options.questIdFilter.trim().toLowerCase();
+			questsValid = questsValid.filter(
+				(q) =>
+					q.id === needle ||
+					(q.config?.messages?.quest_name || '').toLowerCase().includes(needle),
+			);
+		}
+
 		questsFound = questsValid.length;
 		console.log(
 			`[${BOT_NAME}] Found ${questsValid.length} valid quest(s)${accountLabel ? ` for @${accountLabel}` : ''}.`,
@@ -208,7 +277,16 @@ export async function executeQuestsOnUserClient(
 			}
 		}
 
-		summary = `Found ${questsFound}, completed ${questsCompleted}, failed ${questsFailed}.`;
+		// Auto-claim completed rewards if enabled by owner/env
+		if (options.autoClaim ?? db.getAutoClaim()) {
+			const claimable = client.questManager!.filterQuestsValidToRedeem();
+			for (const q of claimable) {
+				await client.questManager!.redeemQuest(q);
+				if (q.hasClaimedRewards()) questsClaimed++;
+			}
+		}
+
+		summary = `Found ${questsFound}, completed ${questsCompleted}, claimed ${questsClaimed}, failed ${questsFailed}.`;
 		if (questsCompleted > 0) {
 			client.sendWebhookMessage(
 				`⚡ **${BOT_NAME}** completed **${questsCompleted}** quest(s)! (Total all-time: **${db.getStats().total_quests_completed + questsCompleted}**)`,
@@ -228,6 +306,7 @@ export async function executeQuestsOnUserClient(
 			questsFound,
 			questsCompleted,
 			questsFailed,
+			questsClaimed,
 			summary,
 			details: activeList,
 		};
@@ -247,6 +326,7 @@ export async function executeQuestsOnUserClient(
 			questsFound,
 			questsCompleted,
 			questsFailed,
+			questsClaimed,
 			summary: `Error: ${message}`,
 			details: activeList,
 		};
@@ -260,6 +340,7 @@ export async function executeQuestsForUserToken(
 	userToken: string,
 	db: KyokaDatabase,
 	runtime: ServerRuntimeStatus,
+	options: QuestCycleOptions = {},
 ): Promise<QuestCycleOutcome & { userId: string; username: string }> {
 	const { client, userId, username } = await createRestOnlyUserClient(userToken);
 	if (inFlightUserRuns.has(userId)) {
@@ -269,7 +350,13 @@ export async function executeQuestsForUserToken(
 	}
 	inFlightUserRuns.add(userId);
 	try {
-		const outcome = await executeQuestsOnUserClient(client, db, runtime, username);
+		const outcome = await executeQuestsOnUserClient(
+			client,
+			db,
+			runtime,
+			username,
+			options,
+		);
 		return { ...outcome, userId, username };
 	} finally {
 		inFlightUserRuns.delete(userId);

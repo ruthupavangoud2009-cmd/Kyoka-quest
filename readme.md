@@ -13,14 +13,16 @@ An automated **24/7 Discord Quest runner** with a built-in Render keep-alive web
 
 ## ✨ Features
 
-- **Discord Slash Commands (`/`) + Interactive Help Menu (`src/commands.ts`)**
-  - Registers 9 slash commands automatically when connected with a Bot `TOKEN`:
-    - `/help [command]` *(Interactive command menu with quick buttons + per-command details)*
-    - `/ping`, `/stats`, `/countdown`, `/script`, `/quests`, `/run`, `/set-token`, `/remove-token`
-  - Includes **Auto-Quest-Discord** integration (`src/questCatalog.ts` + `code.js`): live quest countdown timers, reward detection, `QUEST_DB` metadata, and `/script` DevTools fallback (`code.js`) so users never have to share a user token if they prefer running quests locally in Discord Desktop/Browser.
+- **Slash (`/`) + Prefix (`k!`) Commands + Modular Help Hub (`src/commands.ts`, `src/prefix.ts`, `src/helpUi.ts`)**
+  - Registers **13 Slash commands** AND matching prefix/mention commands (`k!help`, `@Kyoka Quest help`):
+    - `/help [command]` *(Modular category dropdown + buttons + per-command details)*
+    - `/quests`, `/run`, `/claim`, `/countdown`, `/quest-info`, `/script`, `/rpc`, `/set-token`, `/remove-token`, `/ping`, `/stats`, `/owner`
+  - **Rich Presence (RPC) Studio (`src/rpc.ts`):** Integrated Game, Spotify, Twitch, Watching, Competing, Custom Status + 1-click presets (`minecraft`, `dota2`, `terraria`, `gta6`, `gta6_troll` with buttons) + Desktop IPC `/rpc-script` generator.
+  - **Owner-Only Admin Panel (`/owner` & `k!prefix`, `k!interval`, `k!runall`, `k!sync`):** Manage dynamic prefix, scan interval (0=pause, >=1m), auto-claim rewards, excluded quests toggle (no quest limits), quest blacklists, user bans, co-owners, and multi-account sweeps.
+  - **Auto-Quest-Discord (`src/questCatalog.ts` + `code.js`):** Live quest countdowns, reward detection, 41+ `QUEST_DB` lookup, and `/script` Console fallback.
 - **24/7 Render Web Service Ready (`src/server.ts` + `render.yaml`)**
   - Binds automatically to `process.env.PORT` (default `10000`) so Render health checks stay green.
-  - Live HTML control panel & command menu at `/`, JSON endpoints at `/commands`, `/health`, `/api/stats`, and DevTools JS at `/script`.
+  - Guided Web Control Panel at `/`, JSON endpoints at `/commands`, `/health`, `/api/stats`, Console script at `/script`, and Desktop RPC IPC script at `/rpc-script`.
   - Runs continuous quest cycles automatically on a configurable interval (`QUEST_CHECK_INTERVAL_MINUTES`, default `30` min).
   - Supports external uptime monitors (UptimeRobot / Cron-Job.org hitting `/health`) plus built-in self-ping when `RENDER_EXTERNAL_URL` is configured.
 - **Persistent Database Across Restarts (`src/database.ts`)**

@@ -1,0 +1,352 @@
+import type { Client } from '@discordjs/core';
+import {
+	type CommandInvocation,
+	type CommandResponder,
+	type CommandRuntimeContext,
+	type ReplyPayload,
+	dispatchCommand,
+	isBotOwner,
+} from './commands';
+import { normalizeOnlineStatus, normalizeRpcMode } from './rpc';
+
+export interface ParsedPrefixTokens {
+	command: string;
+	positional: string[];
+	kv: Record<string, string>;
+	rawTail: string;
+}
+
+/**
+ * Split command line arguments preserving double/single quoted phrases and key=value flags.
+ */
+export function tokenizePrefixArgs(body: string): ParsedPrefixTokens | null {
+	const trimmed = body.trim();
+	if (!trimmed) return null;
+
+	const tokens: string[] = [];
+	const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+	let match: RegExpExecArray | null;
+	let firstTokenEnd = 0;
+	while ((match = re.exec(trimmed)) !== null) {
+		if (tokens.length === 0) firstTokenEnd = re.lastIndex;
+		tokens.push(match[1] ?? match[2] ?? match[3]);
+	}
+	if (tokens.length === 0) return null;
+
+	const command = tokens[0].toLowerCase();
+	const rawTail = trimmed.slice(firstTokenEnd).trim();
+	const positional: string[] = [];
+	const kv: Record<string, string> = {};
+
+	for (const tok of tokens.slice(1)) {
+		const eqIdx = tok.indexOf('=');
+		if (eqIdx > 0) {
+			const k = tok.slice(0, eqIdx).trim().toLowerCase();
+			let v = tok.slice(eqIdx + 1).trim();
+			if (
+				(v.startsWith('"') && v.endsWith('"')) ||
+				(v.startsWith("'") && v.endsWith("'"))
+			) {
+				v = v.slice(1, -1);
+			}
+			kv[k] = v;
+		} else {
+			positional.push(tok);
+		}
+	}
+
+	return { command, positional, kv, rawTail };
+}
+
+function buildArgsForCommand(
+	parsed: ParsedPrefixTokens,
+): { commandName: string; args: Record<string, any> } {
+	const { command, positional, kv, rawTail } = parsed;
+	const args: Record<string, any> = { ...kv };
+
+	// Owner top-level shortcuts (k!prefix !, k!interval 10, k!runall, k!sync, k!say hi, k!gate on)
+	if (
+		['prefix', 'interval', 'autoclaim', 'excluded', 'runall', 'sync', 'say', 'dbclear', 'gate', 'gatetext'].includes(
+			command,
+		)
+	) {
+		return {
+			commandName: 'owner',
+			args: {
+				action: command,
+				value: positional[0] ? rawTail : undefined,
+				extra: positional[1],
+			},
+		};
+	}
+
+	switch (command) {
+		case 'help':
+		case 'h':
+		case 'cmds':
+		case 'commands':
+		case 'menu':
+			if (positional[0] && !args.command) args.command = positional[0];
+			return { commandName: 'help', args };
+		case 'quests':
+		case 'q':
+		case 'list':
+			for (const p of positional) {
+				if (['all', 'excluded', 'true'].includes(p.toLowerCase())) {
+					args.include_excluded = true;
+				} else if (/^\d+$/.test(p)) {
+					args.page = parseInt(p, 10);
+				}
+			}
+			return { commandName: 'quests', args };
+		case 'run':
+		case 'start':
+			if (positional[0]) {
+				const first = positional[0].toLowerCase();
+				if (first === 'all' || first === 'excluded') {
+					args.include_excluded = true;
+				} else {
+					args.quest = rawTail;
+				}
+			}
+			return { commandName: 'run', args };
+		case 'claim':
+		case 'redeem':
+			return { commandName: 'claim', args };
+		case 'countdown':
+		case 'cd':
+		case 'progress':
+			if (positional[0] && /^\d+$/.test(positional[0])) {
+				args.page = parseInt(positional[0], 10);
+			}
+			return { commandName: 'countdown', args };
+		case 'stats':
+		case 'history':
+			if (positional[0] && /^\d+$/.test(positional[0])) {
+				args.page = parseInt(positional[0], 10);
+			}
+			return { commandName: 'stats', args };
+		case 'quest-info':
+		case 'questinfo':
+		case 'qi':
+			if (!args.query && rawTail) args.query = rawTail;
+			return { commandName: 'quest-info', args };
+		case 'set-token':
+		case 'settoken':
+			if (!args.token && positional[0]) args.token = positional[0];
+			return { commandName: 'set-token', args };
+		case 'remove-token':
+		case 'removetoken':
+		case 'deltoken':
+			return { commandName: 'remove-token', args };
+		case 'rpc':
+		case 'status': {
+			if (command === 'status') {
+				if (positional[0]) {
+					if (normalizeOnlineStatus(positional[0])) {
+						args.status = positional[0];
+						args.mode = 'custom';
+					} else {
+						args.mode = 'custom';
+						args.state = rawTail;
+					}
+				}
+				return { commandName: 'rpc', args };
+			}
+			if (positional.length > 0) {
+				const first = positional[0].toLowerCase();
+				if (first === 'preset' && positional[1]) {
+					args.preset = positional[1];
+				} else if (first === 'desktop' || first === 'ipc') {
+					args.action = 'desktop';
+				} else if (first === 'off' || first === 'clear' || first === 'stop') {
+					args.mode = 'off';
+				} else if (first === 'status' && positional[1]) {
+					args.status = positional[1];
+				} else if (normalizeRpcMode(first)) {
+					args.mode = first;
+					if (first === 'twitch' && positional[1]) {
+						args.name = positional[1];
+						if (positional[2]) args.url = positional[2];
+						if (positional[3]) args.details = positional[3];
+					} else {
+						if (positional[1] && !args.name) args.name = positional[1];
+						if (positional[2] && !args.details) args.details = positional[2];
+						if (positional[3] && !args.state) args.state = positional[3];
+					}
+				} else {
+					// Support direct preset shorthand e.g. `k!rpc gta6_troll` or `k!rpc minecraft`
+					args.preset = positional[0];
+				}
+			}
+			return { commandName: 'rpc', args };
+		}
+		case 'owner':
+		case 'admin':
+			if (!args.action && positional[0]) args.action = positional[0];
+			if (!args.value && positional[1]) {
+				args.value =
+					args.action === 'say'
+						? positional.slice(1).join(' ')
+						: positional[1];
+			}
+			if (!args.extra && positional[2]) args.extra = positional[2];
+			return { commandName: 'owner', args };
+		default:
+			return { commandName: command, args };
+	}
+}
+
+function makeMessageResponder(
+	client: Pick<Client, 'api'>,
+	message: any,
+	supportsComponents: boolean,
+): CommandResponder {
+	const channelId = String(message.channel_id);
+	const messageId = String(message.id);
+	let lastSentId: string | null = null;
+
+	const sendClean = async (payload: ReplyPayload): Promise<void> => {
+		const body: Record<string, any> = {
+			...(payload.content !== undefined ? { content: payload.content } : {}),
+			...(payload.embeds !== undefined ? { embeds: payload.embeds } : {}),
+			...(supportsComponents && payload.components !== undefined
+				? { components: payload.components }
+				: {}),
+			...(payload.files !== undefined ? { files: payload.files } : {}),
+		};
+		if (message?.guild_id) {
+			body.message_reference = {
+				message_id: messageId,
+				fail_if_not_exists: false,
+			};
+		}
+		const sent = (await (client.api as any).channels.createMessage(
+			channelId,
+			body,
+		)) as any;
+		if (sent?.id) lastSentId = String(sent.id);
+	};
+
+	return {
+		reply: sendClean,
+		updateOrReply: sendClean,
+		defer: async () => {
+			try {
+				await (client.api as any).channels.showTyping(channelId);
+			} catch {
+				// Ignore typing permission error
+			}
+		},
+		editReply: async (payload) => {
+			if (lastSentId) {
+				await (client.api as any).channels.editMessage(channelId, lastSentId, {
+					...(payload.content !== undefined ? { content: payload.content } : {}),
+					...(payload.embeds !== undefined ? { embeds: payload.embeds } : {}),
+					...(supportsComponents && payload.components !== undefined
+						? { components: payload.components }
+						: {}),
+					...(payload.files !== undefined ? { files: payload.files } : {}),
+				});
+			} else {
+				await sendClean(payload);
+			}
+		},
+		followUp: sendClean,
+	};
+}
+
+/**
+ * Parse and execute prefix commands (`k!help`, `@Kyoka Quest run`, etc.) on MESSAGE_CREATE.
+ */
+export async function handlePrefixMessage(
+	client: Pick<Client, 'api'>,
+	message: any,
+	context: CommandRuntimeContext,
+	botUserId: string,
+): Promise<boolean> {
+	if (!message || !message.channel_id) return false;
+	const authorId = String(message.author?.id || '');
+	if (!authorId) return false;
+
+	// Ignore bots in Bot mode; in User selfbot mode restrict strictly to owner/self
+	if (message.author?.bot) return false;
+	if (
+		context.accountMode === 'user' &&
+		authorId !== botUserId &&
+		!isBotOwner(authorId, context)
+	) {
+		return false;
+	}
+
+	const rawContent = String(message.content || '').trim();
+	if (!rawContent) return false;
+
+	const prefix = context.db.getPrefix();
+	let afterPrefix: string | null = null;
+
+	if (rawContent.toLowerCase().startsWith(prefix.toLowerCase())) {
+		afterPrefix = rawContent.slice(prefix.length);
+	} else {
+		const mentionPrefix = `<@${botUserId}>`;
+		const nickMentionPrefix = `<@!${botUserId}>`;
+		if (rawContent.startsWith(mentionPrefix)) {
+			afterPrefix = rawContent.slice(mentionPrefix.length);
+		} else if (rawContent.startsWith(nickMentionPrefix)) {
+			afterPrefix = rawContent.slice(nickMentionPrefix.length);
+		}
+	}
+
+	if (afterPrefix === null) return false;
+	const parsed = tokenizePrefixArgs(afterPrefix);
+	if (!parsed) return false;
+
+	const { commandName, args } = buildArgsForCommand(parsed);
+	const inDm = !message.guild_id;
+
+	// Protect user tokens pasted in public server channels
+	if (commandName === 'set-token' && !inDm) {
+		try {
+			await (client.api as any).channels.deleteMessage(
+				String(message.channel_id),
+				String(message.id),
+			);
+		} catch {
+			// Ignore if missing Manage Messages
+		}
+		await (client.api as any).channels.createMessage(String(message.channel_id), {
+			content: `⚠️ Never post your Discord token in public channels! Deleted/ignored for safety — use \`/set-token\` (invisible ephemeral reply) or DM me \`${prefix}settoken <token>\`.`,
+		});
+		return true;
+	}
+
+	const supportsComponents = context.accountMode === 'bot';
+	const responder = makeMessageResponder(client, message, supportsComponents);
+	const invocation: CommandInvocation = {
+		source: 'prefix',
+		commandName,
+		caller: {
+			id: authorId,
+			username: String(message.author?.username || 'user'),
+			permissions: null,
+		},
+		channelId: String(message.channel_id),
+		guildId: message.guild_id ? String(message.guild_id) : null,
+		inDm,
+		supportsComponents,
+		args,
+	};
+
+	try {
+		await dispatchCommand(invocation, responder, context);
+	} catch (err: any) {
+		console.error(
+			`[Kyoka Quest] Prefix command ${prefix}${commandName} error:`,
+			err?.message || err,
+		);
+		await responder.reply({
+			content: `Command error: ${err?.message || 'Unexpected error'}`,
+		});
+	}
+	return true;
+}

@@ -114,10 +114,11 @@ export class QuestManager implements Iterable<Quest> {
 		return this.quests.has(id);
 	}
 
-	filterQuestsValidToDo() {
+	filterQuestsValidToDo(skipQuestIds?: Set<string>) {
 		return this.list().filter(
 			(quest) =>
 				!IGNORED_PROMO_QUEST_IDS.has(quest.id) &&
+				!(skipQuestIds && skipQuestIds.has(quest.id)) &&
 				!quest.isCompleted() &&
 				!quest.isExpired(),
 		);
