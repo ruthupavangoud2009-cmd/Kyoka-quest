@@ -5,6 +5,7 @@ import { WebSocketShardEvents } from '@discordjs/ws';
 import { ClientQuest } from './src/client';
 import { KyokaDatabase } from './src/database';
 import { startKyokaServer, ServerRuntimeStatus } from './src/server';
+import { detectDiscordAccount, REQUIRED_KYOKA_QUEST_INTENTS } from './src/intents';
 
 const BOT_NAME = 'Kyoka Quest';
 
@@ -88,6 +89,21 @@ async function processQuestsOnClient(
 	let summary = 'No valid quests available.';
 
 	try {
+		if (client.accountMode === 'bot') {
+			summary = 'Online as Discord Bot application (Quests REST /quests/@me requires a user account token).';
+			runtime.currentTask = 'Online 24/7 as Bot • Waiting for user-token quest mode';
+			console.log(`[${BOT_NAME}] Connected cleanly as Bot account. Note: Discord /quests/@me API is only accessible with a User token; Gateway stays online 24/7 cleanly.`);
+			db.finishCycleLog(cycleId, {
+				quests_found: 0,
+				quests_completed: 0,
+				quests_failed: 0,
+				status: 'completed',
+				summary,
+			});
+			await db.syncToCloud();
+			return;
+		}
+
 		runtime.currentTask = 'Fetching available Discord quests...';
 		await client.fetchQuests(false);
 		const questsValid = client.questManager!.filterQuestsValidToDo();
@@ -191,10 +207,21 @@ async function connectAndAwaitReady(
 	token: string,
 	db: KyokaDatabase,
 ): Promise<ClientQuest> {
-	const client = new ClientQuest(token);
+	runtime.currentTask = 'Validating Discord token & Gateway intents...';
+	const account = await detectDiscordAccount(token);
+	console.log(
+		`[${BOT_NAME}] Account verified: @${account.username} (${account.userId}) | Type: ${account.mode.toUpperCase()}`,
+	);
+
+	const client = new ClientQuest(token, {
+		mode: account.mode,
+		authorizedPrivilegedIntents: account.authorizedPrivilegedIntents,
+		requestedIntents: REQUIRED_KYOKA_QUEST_INTENTS,
+	});
 
 	await new Promise<void>((resolve, reject) => {
 		let settled = false;
+		let lastGatewayErr: string | null = null;
 		const finish = (err?: Error) => {
 			if (settled) return;
 			settled = true;
@@ -210,6 +237,7 @@ async function connectAndAwaitReady(
 		client.once(GatewayDispatchEvents.Ready, ({ data }) => {
 			runtime.discordConnected = true;
 			runtime.status = 'online';
+			runtime.lastError = null;
 			db.setSetting('last_user_id', data.user.id);
 			db.setSetting('last_username', data.user.username);
 			if (process.env.GITHUB_ACTIONS === 'true') {
@@ -220,12 +248,19 @@ async function connectAndAwaitReady(
 			finish();
 		});
 
+		client.websocketManager.on(WebSocketShardEvents.Error, (err: any) => {
+			const msg = err?.error?.message || err?.message || String(err);
+			lastGatewayErr = msg;
+		});
+
 		client.websocketManager.on(WebSocketShardEvents.Closed, (ev: any) => {
+			const code = typeof ev === 'number' ? ev : ev?.code ?? ev?.data?.code ?? 'unknown';
 			runtime.discordConnected = false;
 			if (!settled) {
-				finish(new Error(`Discord Gateway closed during login (code ${ev?.code ?? 'unknown'}).`));
+				const detail = lastGatewayErr ? ` (${lastGatewayErr})` : '';
+				finish(new Error(`Discord Gateway closed during login (code ${code})${detail}.`));
 			} else {
-				console.warn(`[${BOT_NAME}] Discord Gateway disconnected (code ${ev?.code ?? 'unknown'}). Will reconnect automatically.`);
+				console.warn(`[${BOT_NAME}] Discord Gateway disconnected (code ${code}). Will reconnect automatically.`);
 				runtime.status = 'error';
 				runtime.currentTask = 'Reconnecting to Discord Gateway...';
 			}
@@ -331,16 +366,24 @@ async function main() {
 			}
 		} catch (err: any) {
 			const msg = err instanceof Error ? err.message : String(err);
+			const isFatalAuthOrIntent =
+				msg.includes('401') ||
+				msg.includes('4004') ||
+				msg.includes('4013') ||
+				msg.includes('4014') ||
+				msg.includes('invalid intents') ||
+				msg.includes('Startup intent validation failed');
+			const retrySeconds = isFatalAuthOrIntent ? 300 : 20;
 			runtime.discordConnected = false;
 			runtime.status = 'error';
 			runtime.lastError = msg;
-			runtime.currentTask = `Connection error (${msg}). Retrying in 20s...`;
+			runtime.currentTask = `Connection error (${msg}). Retrying in ${retrySeconds}s...`;
 			console.error(`[${BOT_NAME}] Connection error:`, msg);
 			if (activeClient) {
 				await activeClient.destroy().catch(() => {});
 				activeClient = null;
 			}
-			await sleep(20_000);
+			await sleep(retrySeconds * 1000);
 		}
 	}
 }

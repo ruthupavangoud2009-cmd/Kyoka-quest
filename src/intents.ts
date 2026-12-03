@@ -1,0 +1,271 @@
+import { Constants } from './constants';
+
+export type DiscordAccountMode = 'bot' | 'user';
+
+export interface DiscordAccountInfo {
+	mode: DiscordAccountMode;
+	userId: string;
+	username: string;
+	authorizedPrivilegedIntents: number;
+}
+
+export const DISCORD_INTENT_BITS: Record<string, number> = {
+	Guilds: 1 << 0,
+	GuildMembers: 1 << 1, // Privileged
+	GuildModeration: 1 << 2,
+	GuildExpressions: 1 << 3,
+	GuildIntegrations: 1 << 4,
+	GuildWebhooks: 1 << 5,
+	GuildInvites: 1 << 6,
+	GuildVoiceStates: 1 << 7,
+	GuildPresences: 1 << 8, // Privileged
+	GuildMessages: 1 << 9,
+	GuildMessageReactions: 1 << 10,
+	GuildMessageTyping: 1 << 11,
+	DirectMessages: 1 << 12,
+	DirectMessageReactions: 1 << 13,
+	DirectMessageTyping: 1 << 14,
+	MessageContent: 1 << 15, // Privileged
+	GuildScheduledEvents: 1 << 16,
+	AutoModerationConfiguration: 1 << 20,
+	AutoModerationExecution: 1 << 21,
+	GuildMessagePolls: 1 << 24,
+	DirectMessagePolls: 1 << 25,
+};
+
+export const PRIVILEGED_INTENT_BITS: Record<string, number> = {
+	GuildMembers: 1 << 1,
+	GuildPresences: 1 << 8,
+	MessageContent: 1 << 15,
+};
+
+export const ALL_KNOWN_INTENTS_MASK = Object.values(DISCORD_INTENT_BITS).reduce(
+	(acc, bit) => acc | bit,
+	0,
+);
+
+export const ALL_PRIVILEGED_INTENTS_MASK = Object.values(
+	PRIVILEGED_INTENT_BITS,
+).reduce((acc, bit) => acc | bit, 0);
+
+/**
+ * Kyoka Quest uses REST endpoints (/quests/@me) and Ready dispatch only.
+ * Zero Guild/Message/Privileged Gateway intents are needed.
+ */
+export const REQUIRED_KYOKA_QUEST_INTENTS = 0;
+
+export interface IntentValidationResult {
+	valid: boolean;
+	sanitizedIntents: number;
+	requestedNames: string[];
+	invalidBits: number[];
+	unauthorizedPrivileged: string[];
+	errors: string[];
+}
+
+export function decodeIntentNames(bitmask: number): string[] {
+	if (!Number.isInteger(bitmask) || bitmask < 0) return [];
+	const names: string[] = [];
+	for (const [name, bit] of Object.entries(DISCORD_INTENT_BITS)) {
+		if ((bitmask & bit) === bit) {
+			names.push(name);
+		}
+	}
+	return names;
+}
+
+/**
+ * Validate requested Gateway intents against Discord API v10 supported & privileged bits.
+ */
+export function validateGatewayIntents(
+	rawIntents: unknown,
+	authorizedPrivilegedMask = 0,
+): IntentValidationResult {
+	const errors: string[] = [];
+	if (
+		typeof rawIntents !== 'number' ||
+		!Number.isInteger(rawIntents) ||
+		rawIntents < 0 ||
+		rawIntents > 0x7fffffff
+	) {
+		errors.push(
+			`Invalid Gateway intents value (${String(rawIntents)}): must be a non-negative 31-bit integer bitfield.`,
+		);
+		return {
+			valid: false,
+			sanitizedIntents: REQUIRED_KYOKA_QUEST_INTENTS,
+			requestedNames: [],
+			invalidBits: [-1],
+			unauthorizedPrivileged: [],
+			errors,
+		};
+	}
+
+	const unknownMask = rawIntents & ~ALL_KNOWN_INTENTS_MASK;
+	const invalidBits: number[] = [];
+	if (unknownMask !== 0) {
+		for (let bit = 0; bit < 31; bit++) {
+			if ((unknownMask & (1 << bit)) !== 0) {
+				invalidBits.push(bit);
+			}
+		}
+		errors.push(
+			`Unsupported Discord Gateway intent bit(s) requested: bit(s) [${invalidBits.join(', ')}] (causes Close Code 4013: Used invalid intents).`,
+		);
+	}
+
+	const unauthorizedPrivileged: string[] = [];
+	for (const [name, bit] of Object.entries(PRIVILEGED_INTENT_BITS)) {
+		if ((rawIntents & bit) !== 0 && (authorizedPrivilegedMask & bit) === 0) {
+			unauthorizedPrivileged.push(name);
+		}
+	}
+	if (unauthorizedPrivileged.length > 0) {
+		errors.push(
+			`Unauthorized Privileged Gateway Intent(s): ${unauthorizedPrivileged.join(', ')} (enable in Discord Developer Portal or omit to avoid Close Code 4014).`,
+		);
+	}
+
+	const sanitizedIntents =
+		rawIntents & ALL_KNOWN_INTENTS_MASK & (~ALL_PRIVILEGED_INTENTS_MASK | authorizedPrivilegedMask);
+
+	return {
+		valid: errors.length === 0,
+		sanitizedIntents,
+		requestedNames: decodeIntentNames(rawIntents & ALL_KNOWN_INTENTS_MASK),
+		invalidBits,
+		unauthorizedPrivileged,
+		errors,
+	};
+}
+
+/**
+ * Compute authorized privileged intent bits from Discord ApplicationFlags bitmask.
+ * ApplicationFlags:
+ * - GatewayPresence (1<<12), GatewayPresenceLimited (1<<13)
+ * - GatewayGuildMembers (1<<14), GatewayGuildMembersLimited (1<<15)
+ * - GatewayMessageContent (1<<18), GatewayMessageContentLimited (1<<19)
+ */
+export function privilegedMaskFromAppFlags(flags: number): number {
+	if (!Number.isFinite(flags) || flags <= 0) return 0;
+	let mask = 0;
+	if ((flags & ((1 << 12) | (1 << 13))) !== 0) {
+		mask |= PRIVILEGED_INTENT_BITS.GuildPresences;
+	}
+	if ((flags & ((1 << 14) | (1 << 15))) !== 0) {
+		mask |= PRIVILEGED_INTENT_BITS.GuildMembers;
+	}
+	if ((flags & ((1 << 18) | (1 << 19))) !== 0) {
+		mask |= PRIVILEGED_INTENT_BITS.MessageContent;
+	}
+	return mask;
+}
+
+/**
+ * Build exact Discord Gateway Identify.d payload matching token type:
+ * - Bot tokens REQUIRE numeric `intents` and standard bot properties (never capabilities: 0).
+ * - User tokens use `capabilities: 0` + desktop properties without `intents`.
+ */
+export function buildIdentifyData(
+	rawData: Record<string, any>,
+	mode: DiscordAccountMode,
+	validatedIntents: number,
+): Record<string, any> {
+	if (mode === 'bot') {
+		return {
+			token: rawData.token,
+			intents: validatedIntents,
+			properties: {
+				os: process.platform,
+				browser: 'Kyoka Quest',
+				device: 'Kyoka Quest',
+			},
+			compress: Boolean(rawData.compress),
+			...(rawData.shard ? { shard: rawData.shard } : {}),
+			...(rawData.presence ? { presence: rawData.presence } : {}),
+		};
+	}
+
+	return {
+		token: rawData.token,
+		properties: {
+			...Constants.Properties,
+			is_fast_connect: false,
+			gateway_connect_reasons: 'AppSkeleton',
+		},
+		capabilities: 0,
+		presence: rawData.presence,
+		compress: rawData.compress,
+		client_state: {
+			guild_versions: {},
+		},
+	};
+}
+
+/**
+ * Probe Discord REST /users/@me cleanly on startup to distinguish Bot tokens vs User tokens
+ * and validate authorized intents before attempting WebSocket Gateway Identify.
+ */
+export async function detectDiscordAccount(
+	token: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<DiscordAccountInfo> {
+	const clean = token.trim().replace(/^Bot\s+/i, '');
+
+	// 1. Check Bot Application token first
+	const botRes = await fetchImpl('https://discord.com/api/v10/users/@me', {
+		headers: {
+			Authorization: `Bot ${clean}`,
+			'User-Agent': 'KyokaQuest (https://github.com/ruthupavangoud2009-cmd/Kyoka-quest, 1.2.0)',
+		},
+	});
+	if (botRes.ok) {
+		const user = (await botRes.json()) as any;
+		let authPrivMask = 0;
+		try {
+			const appRes = await fetchImpl('https://discord.com/api/v10/applications/@me', {
+				headers: {
+					Authorization: `Bot ${clean}`,
+					'User-Agent': 'KyokaQuest (https://github.com/ruthupavangoud2009-cmd/Kyoka-quest, 1.2.0)',
+				},
+			});
+			if (appRes.ok) {
+				const app = (await appRes.json()) as any;
+				authPrivMask = privilegedMaskFromAppFlags(Number(app?.flags || 0));
+			}
+		} catch {
+			// Ignore optional /applications/@me error
+		}
+		return {
+			mode: 'bot',
+			userId: String(user.id),
+			username: String(user.username || 'bot'),
+			authorizedPrivilegedIntents: authPrivMask,
+		};
+	}
+
+	// 2. Check User session token
+	const userRes = await fetchImpl('https://discord.com/api/v10/users/@me', {
+		headers: {
+			Authorization: clean,
+			'User-Agent': Constants.USER_AGENT,
+		},
+	});
+	if (userRes.ok) {
+		const user = (await userRes.json()) as any;
+		return {
+			mode: user?.bot ? 'bot' : 'user',
+			userId: String(user.id),
+			username: String(user.username || 'user'),
+			authorizedPrivilegedIntents: 0,
+		};
+	}
+
+	if (botRes.status === 401 && userRes.status === 401) {
+		throw new Error('Discord rejected TOKEN with HTTP 401 Unauthorized. Verify TOKEN in environment variables.');
+	}
+
+	throw new Error(
+		`Unable to verify Discord account before Gateway connect (bot HTTP ${botRes.status}, user HTTP ${userRes.status}).`,
+	);
+}
