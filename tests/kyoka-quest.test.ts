@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (25)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (27)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 25);
-		assert.equal(commandsJson.commands.length, 25);
+		assert.equal(commandsJson.total, 27);
+		assert.equal(commandsJson.commands.length, 27);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 25);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 27);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -459,13 +459,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 25);
+		assert.equal(syncedGlobal.length, 27);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 25);
+		assert.equal(syncedGuild.length, 27);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -585,7 +585,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		// Deposit wallet + confirmed sweep credit -> /balance -> buy 1-month Premium ($0.80) -> /redeem (1-time)
 		await handleInteraction(mockClient, makeIx('deposit', [], 'u-caller'), context);
-		assert.ok(replies.at(-1).payload.content.includes('0x1111111111111111111111111111111111111111'));
+		assert.ok(edits.at(-1).payload.content.includes('0x1111111111111111111111111111111111111111'));
 		db.recordConfirmedSweep({
 			txHash: '0xsweep1',
 			discordUserId: 'u-caller',
@@ -818,6 +818,31 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('/rpc'));
 
+		// *pannel rpc #channel & *panel all #channel deploy self-service panels without commands
+		const beforePanels = messagesCreated.length;
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-pan1', channel_id: 'ch1', guild_id: 'g1', content: '!pannel rpc <#999999999999999999>', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.slice(beforePanels).some((m) => m.channelId === '999999999999999999' && m.payload.embeds?.[0]?.title?.includes('Rich Presence')));
+
+		const beforeAllPanels = messagesCreated.length;
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-pan2', channel_id: 'ch1', guild_id: 'g1', content: '!panel all <#888888888888888888>', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 5);
+
+		// /keygate off & on toggle
+		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'off' }], 'owner-1'), context);
+		assert.equal(db.isKeyGateEnabled(), false);
+		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'on' }], 'owner-1'), context);
+		assert.equal(db.isKeyGateEnabled(), true);
+
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence
 		await handleInteraction(
 			mockClient,
@@ -854,8 +879,8 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.equal(appliedVcs.at(-1).enabled, false);
 
-		// External asset proxy resolves real mp:external/... logo paths & twitch fallback
-		const gtaCfg = buildPresetRpcConfig('gta6_troll', { target: 'user' })!;
+		// External asset proxy resolves real mp:external/... logo paths when image_url is given, & preserves gamelogo/twitch/spotify
+		const gtaCfg = buildPresetRpcConfig('gta6_troll', { target: 'user', largeImageUrl: 'https://example.com/gta6.png' })!;
 		const resolvedGta = await resolveExternalRpcAssets(
 			gtaCfg,
 			'mock-user-token',

@@ -226,7 +226,7 @@ async function main() {
 		await new Promise<void>((resolve, reject) => {
 			const timer = setTimeout(
 				() => reject(new Error('Timed out connecting User Gateway client.')),
-				45_000,
+				15_000,
 			);
 			userClient!.once(GatewayDispatchEvents.Ready, () => {
 				clearTimeout(timer);

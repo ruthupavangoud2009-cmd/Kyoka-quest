@@ -34,6 +34,7 @@ import {
 	RPC_PRESETS,
 	type RpcConfig,
 	buildPresetRpcConfig,
+	defaultRpcConfig,
 	describeRpcConfig,
 	generateDesktopRpcScript,
 	normalizeOnlineStatus,
@@ -60,6 +61,7 @@ const OPT_TYPE_STRING = 3;
 const OPT_TYPE_INTEGER = 4;
 const OPT_TYPE_BOOLEAN = 5;
 const OPT_TYPE_USER = 6;
+const OPT_TYPE_CHANNEL = 7;
 const INTERACTION_TYPE_APP_COMMAND = 2;
 const INTERACTION_TYPE_MESSAGE_COMPONENT = 3;
 const INTERACTION_TYPE_MODAL_SUBMIT = 5;
@@ -67,6 +69,10 @@ const MSG_FLAG_EPHEMERAL = 1 << 6;
 
 export const PAGE_SIZE_QUESTS = 6;
 const MODAL_ID_RPC = 'kyoka_modal:rpc';
+const MODAL_ID_LINK = 'kyoka_modal:link';
+const MODAL_ID_REDEEM = 'kyoka_modal:redeem';
+const MODAL_ID_VC = 'kyoka_modal:vc';
+const PANEL_BTN_PREFIX = 'kyoka_panel:';
 
 const OWNER_ACTIONS = [
 	{ name: 'status — Diagnostics & config overview', value: 'status' },
@@ -508,6 +514,50 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'panel',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: post interactive no-command panels to a channel',
+			options: [
+				{
+					name: 'type',
+					description: 'Which panel to deploy',
+					type: OPT_TYPE_STRING,
+					required: true,
+					choices: [
+						{ name: 'All Panels (RPC + Quests + VC + Store + Link)', value: 'all' },
+						{ name: 'RPC Studio Panel', value: 'rpc' },
+						{ name: 'Quests Launcher Panel', value: 'quests' },
+						{ name: 'VC & Live Stream Panel', value: 'vc' },
+						{ name: 'Store & Keys (/buy) Panel', value: 'buy' },
+						{ name: 'Link Account Panel', value: 'link' },
+					],
+				},
+				{
+					name: 'channel',
+					description: 'Target channel to send the panel into (default: current channel)',
+					type: OPT_TYPE_CHANNEL,
+					required: false,
+				},
+			],
+		},
+		{
+			name: 'keygate',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: turn the license key system ON or OFF',
+			options: [
+				{
+					name: 'mode',
+					description: 'Enable or disable the license key requirement',
+					type: OPT_TYPE_STRING,
+					required: true,
+					choices: [
+						{ name: 'ON (Require Key / Status Tag)', value: 'on' },
+						{ name: 'OFF (Free Unlimited Access)', value: 'off' },
+					],
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -698,32 +748,50 @@ function makeInteractionResponder(
 	supportsComponents: boolean,
 	isUpdateCapable: boolean,
 ): CommandResponder {
+	let acked = false;
+	let deferred = false;
+
 	return {
 		reply: async (payload) => {
-			await client.api.interactions.reply(
-				interaction.id,
-				interaction.token,
-				filterPayload(payload, supportsComponents) as any,
-			);
+			const clean = filterPayload(payload, supportsComponents);
+			if (deferred) {
+				await client.api.interactions.editReply(applicationId, interaction.token, clean as any);
+				return;
+			}
+			if (acked) {
+				await client.api.interactions.followUp(applicationId, interaction.token, clean as any);
+				return;
+			}
+			acked = true;
+			await client.api.interactions.reply(interaction.id, interaction.token, clean as any);
 		},
 		updateOrReply: async (payload) => {
 			const clean = filterPayload(payload, supportsComponents);
+			if (deferred) {
+				await client.api.interactions.editReply(applicationId, interaction.token, clean as any);
+				return;
+			}
+			if (acked) {
+				await client.api.interactions.followUp(applicationId, interaction.token, clean as any);
+				return;
+			}
+			acked = true;
 			if (isUpdateCapable) {
-				await client.api.interactions.updateMessage(
-					interaction.id,
-					interaction.token,
-					clean as any,
-				);
+				await client.api.interactions.updateMessage(interaction.id, interaction.token, clean as any);
 			} else {
-				await client.api.interactions.reply(
-					interaction.id,
-					interaction.token,
-					clean as any,
-				);
+				await client.api.interactions.reply(interaction.id, interaction.token, clean as any);
 			}
 		},
 		defer: async (ephemeral) => {
-			await client.api.interactions.defer(interaction.id, interaction.token, {
+			if (acked) return;
+			acked = true;
+			deferred = true;
+			const ixApi: any = client.api.interactions;
+			if (isUpdateCapable && !ephemeral && typeof ixApi.deferMessageUpdate === 'function') {
+				await ixApi.deferMessageUpdate(interaction.id, interaction.token);
+				return;
+			}
+			await ixApi.defer(interaction.id, interaction.token, {
 				...(ephemeral ? { flags: MSG_FLAG_EPHEMERAL } : {}),
 			});
 		},
@@ -742,6 +810,7 @@ function makeInteractionResponder(
 			);
 		},
 		showModal: async (modal) => {
+			acked = true;
 			await client.api.interactions.createModal(
 				interaction.id,
 				interaction.token,
@@ -1988,6 +2057,10 @@ async function handleRpc(
 		context.runtime.rpcConfig = next;
 	}
 
+	if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
+		await res.defer(inv.source === 'modal' || inv.source === 'slash');
+	}
+
 	try {
 		await context.applyRpc(next, inv.caller.id);
 	} catch (err: any) {
@@ -2148,6 +2221,9 @@ async function handleVc(
 	}
 
 	context.db.setUserVcConfig(inv.caller.id, next);
+	if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
+		await res.defer(inv.source === 'modal' || inv.source === 'slash');
+	}
 	if (context.applyVc) {
 		try {
 			await context.applyVc(next, inv.caller.id);
@@ -2369,6 +2445,9 @@ async function handleBuy(
 	}
 
 	if (subAction === 'verify_free') {
+		if (inv.source === 'slash' || inv.source === 'button') {
+			await res.defer(true);
+		}
 		const gate = context.db.getStatusGate();
 		const requiredText = (gate.requiredText || process.env.FREE_GATE_TEXT || 'gg.kyoka').trim();
 		let verified = false;
@@ -2455,6 +2534,9 @@ async function handleBuy(
 	}
 
 	if (subAction === 'prem_7d' || subAction === 'prem_30d') {
+		if (inv.source === 'slash' || inv.source === 'button') {
+			await res.defer(false);
+		}
 		const isMonth = subAction === 'prem_30d';
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
 		const planInfo = PLAN_PRICING[planKey];
@@ -2511,6 +2593,9 @@ async function handleBuy(
 	}
 
 	if (subAction.startsWith('check_ltc:')) {
+		if (inv.source === 'slash' || inv.source === 'button') {
+			await res.defer(true);
+		}
 		const isMonth = subAction.endsWith('30d');
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
 		const planInfo = PLAN_PRICING[planKey];
@@ -2614,6 +2699,9 @@ async function handleDeposit(
 	context: CommandRuntimeContext,
 	client?: any,
 ): Promise<void> {
+	if (inv.source === 'slash' || inv.source === 'button') {
+		await res.defer(true);
+	}
 	try {
 		const wallet = context.getOrCreateWallet
 			? await context.getOrCreateWallet(inv.caller.id)
@@ -2841,6 +2929,311 @@ async function handleBotAdmin(
 	await res.reply({
 		ephemeral: true,
 		content: `🛡️ **Bot Admins:** ${admins.length ? admins.map((id) => `<@${id}> (\`${id}\`)`).join(', ') : 'None yet'}.`,
+	});
+}
+
+function buildQuestsChannelPanel(): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '🎯 Kyoka Quest — Self-Service Quests Panel',
+				color: 0x57f287,
+				description:
+					'Use the buttons below — **no commands needed!**\n' +
+					'• **1.** Click **🔗 Link Token** once (saved permanently in database)\n' +
+					'• **2.** Click **🔍 Scan Quests** to pick 1 quest or **🚀 Run All** *(Premium)*\n' +
+					'• **3.** Click **🎁 Claim Rewards** or **⏱️ Live Countdown** anytime',
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 1, label: '🔗 Link Token', custom_id: `${PANEL_BTN_PREFIX}open_link` },
+					{ type: 2, style: 3, label: '🔍 Scan Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}quests` },
+					{ type: 2, style: 3, label: '🚀 Run All Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}run` },
+					{ type: 2, style: 2, label: '🎁 Claim Rewards', custom_id: `${MENU_CUSTOM_ID_PREFIX}claim` },
+					{ type: 2, style: 2, label: '⏱️ Countdown', custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown` },
+				],
+			},
+		],
+	};
+}
+
+function buildVcChannelPanel(prefix: string): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '🎙️ Kyoka Voice & Live Stream Panel',
+				color: 0x9b59b6,
+				description:
+					'Keep your linked Discord account in any Voice Channel 24/7 with **Live Stream (`op: 18`)**!\n' +
+					'Click **🎙️ Join & Stream VC** below and enter your Voice Channel ID — no commands required.',
+				footer: { text: `Or use ${prefix}vc <channel_id> stream` },
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: '🎙️ Join & Stream VC', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
+					{ type: 2, style: 1, label: '🔴 Toggle Stream', custom_id: `${VC_BTN_PREFIX}stream` },
+					{ type: 2, style: 2, label: '🔇 Toggle Mute', custom_id: `${VC_BTN_PREFIX}mute` },
+					{ type: 2, style: 2, label: '🎧 Toggle Deafen', custom_id: `${VC_BTN_PREFIX}deaf` },
+					{ type: 2, style: 4, label: '🚪 Leave VC', custom_id: `${VC_BTN_PREFIX}leave` },
+				],
+			},
+		],
+	};
+}
+
+function buildLinkChannelPanel(): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '🔐 Kyoka Account Link Panel',
+				color: 0x1abc9c,
+				description:
+					'Link your Discord account **once** — it is AES-256-GCM encrypted and saved permanently in the database across restarts.\n' +
+					'Required for User Quests, User RPC, and 24/7 Voice Channel Streaming.',
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: '🔗 Link Token', custom_id: `${PANEL_BTN_PREFIX}open_link` },
+					{ type: 2, style: 4, label: '🔓 Unlink Token', custom_id: `${PANEL_BTN_PREFIX}unlink` },
+					{ type: 2, style: 2, label: '💰 My Balance', custom_id: `${PANEL_BTN_PREFIX}balance` },
+				],
+			},
+		],
+	};
+}
+
+function buildStoreChannelPanel(prefix: string): ReplyPayload {
+	const base = buildBuyPanelPayload(prefix);
+	const row2 = {
+		type: 1,
+		components: [
+			{ type: 2, style: 2, label: '🔑 Redeem Key', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
+			{ type: 2, style: 2, label: '💳 Deposit Wallet', custom_id: `${PANEL_BTN_PREFIX}deposit` },
+			{ type: 2, style: 2, label: '💰 My Balance', custom_id: `${PANEL_BTN_PREFIX}balance` },
+		],
+	};
+	return {
+		...base,
+		components: [...(base.components || []), row2],
+	};
+}
+
+async function handlePanel(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const subAction = String(inv.args.action || '').trim().toLowerCase();
+
+	if (subAction === 'open_link' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_LINK,
+			title: 'Link Your Discord Account (Encrypted)',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'token',
+							label: 'Discord User Token (stored encrypted in DB)',
+							style: 1,
+							required: true,
+							placeholder: 'Paste your Discord user token here...',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction === 'open_redeem' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_REDEEM,
+			title: 'Redeem License Key (1-Time Use)',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'key',
+							label: 'License Key (KYOKA-FREE-... or KYOKA-PREM-...)',
+							style: 1,
+							required: true,
+							placeholder: 'KYOKA-PREM-XXXX-XXXX',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction === 'open_vc' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_VC,
+			title: 'Join Voice Channel & Live Stream 24/7',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'channel_id',
+							label: 'Voice Channel ID',
+							style: 1,
+							required: true,
+							placeholder: 'Right-click Voice Channel -> Copy Channel ID',
+						},
+					],
+				},
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'stream',
+							label: 'Go Live / Stream in VC? (yes or no)',
+							style: 1,
+							required: false,
+							value: 'yes',
+						},
+					],
+				},
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'mute',
+							label: 'Self-Mute? (yes or no)',
+							style: 1,
+							required: false,
+							value: 'no',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (subAction === 'unlink') {
+		await handleRemoveToken(inv, res, context);
+		return;
+	}
+	if (subAction === 'deposit') {
+		await handleDeposit(inv, res, context, client);
+		return;
+	}
+	if (subAction === 'balance') {
+		await handleBalance(inv, res, context);
+		return;
+	}
+
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can deploy channel panels.',
+		});
+		return;
+	}
+
+	const panelType = String(inv.args.type || 'all').trim().toLowerCase();
+	const targetChannelId = extractDiscordId(inv.args.channel) || inv.channelId;
+
+	const payloads: ReplyPayload[] = [];
+	if (panelType === 'rpc' || panelType === 'all') {
+		payloads.push(buildRpcStudioPayload(defaultRpcConfig(), prefix));
+	}
+	if (panelType === 'quests' || panelType === 'all') {
+		payloads.push(buildQuestsChannelPanel());
+	}
+	if (panelType === 'vc' || panelType === 'all') {
+		payloads.push(buildVcChannelPanel(prefix));
+	}
+	if (panelType === 'buy' || panelType === 'store' || panelType === 'all') {
+		payloads.push(buildStoreChannelPanel(prefix));
+	}
+	if (panelType === 'link' || panelType === 'all') {
+		payloads.push(buildLinkChannelPanel());
+	}
+
+	if (payloads.length === 0) {
+		await res.reply({
+			ephemeral: true,
+			content: `Unknown panel type \`${panelType}\`. Choose: \`rpc\`, \`quests\`, \`vc\`, \`buy\`, \`link\`, or \`all\`.`,
+		});
+		return;
+	}
+
+	if (inv.source === 'slash') {
+		await res.defer(true);
+	}
+
+	try {
+		if (client?.api?.channels?.createMessage) {
+			for (const p of payloads) {
+				await client.api.channels.createMessage(targetChannelId, p);
+			}
+			await res.reply({
+				ephemeral: true,
+				content: `✅ Deployed **${payloads.length}** interactive panel(s) (\`${panelType}\`) into <#${targetChannelId}>!`,
+			});
+			return;
+		}
+	} catch (err: any) {
+		await res.reply({
+			ephemeral: true,
+			content: `❌ Could not post panel to <#${targetChannelId}>: ${err?.message || String(err)}`,
+		});
+		return;
+	}
+
+	await res.reply(payloads[0]);
+}
+
+async function handleKeygate(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can toggle the key system.',
+		});
+		return;
+	}
+	const raw = String(inv.args.mode || inv.args.value || '').trim().toLowerCase();
+	if (raw !== 'on' && raw !== 'off' && raw !== 'true' && raw !== 'false') {
+		const cur = context.db.isKeyGateEnabled();
+		await res.reply({
+			ephemeral: true,
+			content: `🔐 License Key System is currently **${cur ? 'ON' : 'OFF'}**. Use \`/keygate mode:on\` or \`/keygate mode:off\`.`,
+		});
+		return;
+	}
+	const enabled = raw === 'on' || raw === 'true';
+	context.db.setKeyGateEnabled(enabled);
+	await res.reply({
+		ephemeral: true,
+		content: enabled
+			? '🔐 License Key System is now **ON** (requires Free status tag / key or Premium).'
+			: '🔓 License Key System is now **OFF** (all linked accounts have unlimited access!).',
 	});
 }
 
@@ -3241,7 +3634,9 @@ export async function dispatchCommand(
 		name === 'balance' ||
 		name === 'transfer' ||
 		name === 'genkeys' ||
-		name === 'botadmin';
+		name === 'botadmin' ||
+		name === 'panel' ||
+		name === 'keygate';
 
 	const keyProtected =
 		name === 'run' ||
@@ -3360,6 +3755,12 @@ export async function dispatchCommand(
 			return;
 		case 'botadmin':
 			await handleBotAdmin(inv, res, context);
+			return;
+		case 'panel':
+			await handlePanel(inv, res, context, client);
+			return;
+		case 'keygate':
+			await handleKeygate(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -3539,6 +3940,9 @@ export async function handleInteraction(
 		} else if (cid.startsWith(BUY_BTN_PREFIX)) {
 			commandName = 'buy';
 			args.action = cid.slice(BUY_BTN_PREFIX.length);
+		} else if (cid.startsWith(PANEL_BTN_PREFIX)) {
+			commandName = 'panel';
+			args.action = cid.slice(PANEL_BTN_PREFIX.length);
 		} else if (cid.startsWith(MENU_CUSTOM_ID_PREFIX)) {
 			const parts = cid.slice(MENU_CUSTOM_ID_PREFIX.length).split(':');
 			commandName = parts[0] || 'help';
@@ -3549,17 +3953,32 @@ export async function handleInteraction(
 		}
 	} else if (interaction?.type === INTERACTION_TYPE_MODAL_SUBMIT) {
 		source = 'modal';
-		if (interaction?.data?.custom_id !== MODAL_ID_RPC) return;
-		commandName = 'rpc';
+		const modalCid = String(interaction?.data?.custom_id || '');
 		const fields = getModalFields(interaction);
-		args.mode = fields.mode || 'game';
-		args.name = fields.name || 'Kyoka Quest';
-		args.details = fields.details || '';
-		args.state = fields.state || '';
-		const extraTokens = (fields.app_id_and_status || '').trim().split(/\s+/).filter(Boolean);
-		for (const tok of extraTokens) {
-			if (/^\d{15,22}$/.test(tok)) args.app_id = tok;
-			else if (normalizeOnlineStatus(tok)) args.status = tok;
+		if (modalCid === MODAL_ID_RPC) {
+			commandName = 'rpc';
+			args.mode = fields.mode || 'game';
+			args.name = fields.name || 'Kyoka Quest';
+			args.details = fields.details || '';
+			args.state = fields.state || '';
+			const extraTokens = (fields.app_id_and_status || '').trim().split(/\s+/).filter(Boolean);
+			for (const tok of extraTokens) {
+				if (/^\d{15,22}$/.test(tok)) args.app_id = tok;
+				else if (normalizeOnlineStatus(tok)) args.status = tok;
+			}
+		} else if (modalCid === MODAL_ID_LINK) {
+			commandName = 'link';
+			args.token = fields.token || '';
+		} else if (modalCid === MODAL_ID_REDEEM) {
+			commandName = 'redeem';
+			args.key = fields.key || '';
+		} else if (modalCid === MODAL_ID_VC) {
+			commandName = 'vc';
+			args.channel_id = fields.channel_id || '';
+			args.stream = !['no', 'false', '0', 'off'].includes((fields.stream || 'yes').trim().toLowerCase());
+			args.mute = ['yes', 'true', '1', 'on'].includes((fields.mute || 'no').trim().toLowerCase());
+		} else {
+			return;
 		}
 	} else {
 		return;

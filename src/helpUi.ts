@@ -258,6 +258,26 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Grants or revokes Bot Admin permissions for any Discord user. Bot Admins can use /genkeys and change Bot status/RPC.',
 		ownerOnly: true,
 	},
+	{
+		name: 'panel',
+		category: 'Owner Only',
+		usage: '/panel <type> [channel]',
+		prefixUsage: '{prefix}panel <rpc|quests|vc|buy|link|all> [#channel]',
+		summary: 'Owner & Admin: deploy interactive no-command panels to any channel',
+		details:
+			'Posts permanent interactive panels (RPC Studio, Quests Launcher, VC & Live Stream, Store & Keys, Link Token) so users can click buttons without typing commands.',
+		ownerOnly: true,
+	},
+	{
+		name: 'keygate',
+		category: 'Owner Only',
+		usage: '/keygate <on|off>',
+		prefixUsage: '{prefix}keygate <on|off>',
+		summary: 'Owner & Admin: turn the license key system ON or OFF',
+		details:
+			'Enable or disable the license key requirement for quests, RPC, and VC. When OFF, all linked users have unlimited access.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {
@@ -461,8 +481,8 @@ export function buildModuleHelpEmbed(params: {
 					inline: true,
 				},
 				{
-					name: '🎮 RPC & VC Stream',
-					value: '`/rpc` *(Your Profile)* • `/vc` *(Join + Stream)* • `/status` *(Bot)*',
+					name: '🎮 RPC & 24/7 VC Stream',
+					value: '`/rpc` *(Your Profile)* • `/vc` *(Stay in VC + Stream)* • `*joinvc` • `*streamvc` • `*leavevc`',
 					inline: true,
 				},
 				{
@@ -476,8 +496,8 @@ export function buildModuleHelpEmbed(params: {
 					inline: true,
 				},
 				{
-					name: '👑 Owner Admin Controls',
-					value: `\`/owner\` • \`/script\` *(Private)* • \`${params.prefix}prefix\` • \`${params.prefix}genkey\` • \`${params.prefix}transfer\``,
+					name: '👑 Owner & Panels',
+					value: `\`/panel\` (\`${params.prefix}panel rpc #chan\`) • \`/genkeys\` • \`/botadmin\` • \`/owner\` • \`/script\``,
 					inline: false,
 				},
 				{

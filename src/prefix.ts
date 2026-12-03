@@ -87,7 +87,6 @@ function buildArgsForCommand(
 			'unskip',
 			'accounts',
 			'checkuser',
-			'keygate',
 		].includes(command)
 	) {
 		return {
@@ -289,6 +288,22 @@ function buildArgsForCommand(
 				args.count = parseInt(positional[1], 10);
 			}
 			return { commandName: 'genkeys', args };
+		case 'panel':
+		case 'pannel': {
+			for (const p of positional) {
+				if (/^<#\d+>$/.test(p) || /^\d{16,22}$/.test(p)) {
+					args.channel = p;
+				} else if (!args.type) {
+					args.type = p.toLowerCase();
+				}
+			}
+			if (!args.type) args.type = 'all';
+			return { commandName: 'panel', args };
+		}
+		case 'keygate':
+		case 'keysystem':
+			if (!args.mode && positional[0]) args.mode = positional[0];
+			return { commandName: 'keygate', args };
 		default:
 			return { commandName: command, args };
 	}
