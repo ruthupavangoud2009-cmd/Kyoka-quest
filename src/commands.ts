@@ -13,14 +13,111 @@ const CMD_TYPE_CHAT_INPUT = 1;
 const OPT_TYPE_STRING = 3;
 const OPT_TYPE_BOOLEAN = 5;
 const INTERACTION_TYPE_APP_COMMAND = 2;
+const INTERACTION_TYPE_MESSAGE_COMPONENT = 3;
 const MSG_FLAG_EPHEMERAL = 1 << 6;
+const MENU_CUSTOM_ID_PREFIX = 'kyoka_menu:';
+
+export interface CommandDocEntry {
+	name: string;
+	category: 'Quests' | 'Account & Token' | 'Utility & Status';
+	usage: string;
+	summary: string;
+	details: string;
+}
+
+export const COMMAND_DOCS: CommandDocEntry[] = [
+	{
+		name: 'quests',
+		category: 'Quests',
+		usage: '/quests [include_excluded]',
+		summary: 'Scan your live available Discord quests',
+		details:
+			'Fetches active, incomplete, and claimable quests from Discord using your `/set-token` session or admin `USER_TOKEN` and saves them to the database.',
+	},
+	{
+		name: 'run',
+		category: 'Quests',
+		usage: '/run',
+		summary: 'Start completing your available Discord quests now',
+		details:
+			'Starts completing eligible video/play/activity quests in the background with live `/countdown` timers and posts a follow-up summary when finished.',
+	},
+	{
+		name: 'countdown',
+		category: 'Quests',
+		usage: '/countdown',
+		summary: 'View live countdown timers and progress for active quests',
+		details:
+			'Displays real-time progress bars, task types, rewards, and remaining time for currently running quests.',
+	},
+	{
+		name: 'script',
+		category: 'Quests',
+		usage: '/script',
+		summary: 'Get the Auto-Quest DevTools script (no server token needed)',
+		details:
+			'Attaches `kyoka-auto-quest.js` (`code.js`) with step-by-step Discord Desktop/Browser Console instructions for client-side quest completion.',
+	},
+	{
+		name: 'set-token',
+		category: 'Account & Token',
+		usage: '/set-token <token>',
+		summary: 'Privately save your Discord User token for automation',
+		details:
+			'Verifies your Discord User token (rejects Bot tokens) and stores it AES-256-GCM encrypted in SQLite via an ephemeral reply.',
+	},
+	{
+		name: 'remove-token',
+		category: 'Account & Token',
+		usage: '/remove-token',
+		summary: 'Delete your saved Discord User token from Kyoka Quest',
+		details:
+			'Removes your encrypted User token from SQLite immediately (ephemeral confirmation).',
+	},
+	{
+		name: 'help',
+		category: 'Utility & Status',
+		usage: '/help [command]',
+		summary: 'Show the full command menu or details for one command',
+		details:
+			'Opens the categorized Kyoka Quest command menu with quick-action buttons, or pass a command name for detailed usage info.',
+	},
+	{
+		name: 'ping',
+		category: 'Utility & Status',
+		usage: '/ping',
+		summary: 'Check Kyoka Quest bot latency and 24/7 health status',
+		details:
+			'Measures REST roundtrip latency and displays Gateway status, uptime, database engine, and active task state.',
+	},
+	{
+		name: 'stats',
+		category: 'Utility & Status',
+		usage: '/stats',
+		summary: 'Show persisted database statistics and recent quest history',
+		details:
+			'Displays total completed quests, cycle count, saved accounts, SQLite/JSON engine info, and the 5 most recent quests.',
+	},
+];
 
 export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBody[] =
 	[
 		{
 			name: 'help',
 			type: CMD_TYPE_CHAT_INPUT,
-			description: 'Show all Kyoka Quest commands and setup guide',
+			description: 'Show the interactive Kyoka Quest help menu for all commands',
+			options: [
+				{
+					name: 'command',
+					description: 'Inspect detailed help for a specific slash command',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: COMMAND_DOCS.map((c) => ({
+						name: `/${c.name} — ${c.summary}`.slice(0, 100),
+						value: c.name,
+					})),
+				},
+			],
 		},
 		{
 			name: 'ping',
@@ -191,21 +288,26 @@ export async function registerSlashCommands(
 	const registeredNames = KYOKA_SLASH_COMMANDS.map((c) => `/${c.name}`);
 
 	if (guildId) {
-		await client.api.applicationCommands.bulkOverwriteGuildCommands(
+		const res = (await client.api.applicationCommands.bulkOverwriteGuildCommands(
 			applicationId,
 			guildId,
 			KYOKA_SLASH_COMMANDS,
-		);
+		)) as any[];
+		const verifiedCount = Array.isArray(res) ? res.length : KYOKA_SLASH_COMMANDS.length;
 		console.log(
-			`[Kyoka Quest] Registered ${KYOKA_SLASH_COMMANDS.length} guild slash commands in ${guildId}: ${registeredNames.join(', ')}`,
+			`[Kyoka Quest] Registered ${verifiedCount} guild slash command(s) in ${guildId}: ${registeredNames.join(', ')}`,
 		);
 	} else {
-		await client.api.applicationCommands.bulkOverwriteGlobalCommands(
+		const res = (await client.api.applicationCommands.bulkOverwriteGlobalCommands(
 			applicationId,
 			KYOKA_SLASH_COMMANDS,
+		)) as any[];
+		const verifiedCount = Array.isArray(res) ? res.length : KYOKA_SLASH_COMMANDS.length;
+		console.log(
+			`[Kyoka Quest] Registered ${verifiedCount} global slash command(s): ${registeredNames.join(', ')}`,
 		);
 		console.log(
-			`[Kyoka Quest] Registered ${KYOKA_SLASH_COMMANDS.length} global slash commands: ${registeredNames.join(', ')}`,
+			'[Kyoka Quest] Tip: If Discord desktop/mobile hides new global / commands briefly, press Ctrl+R or set GUILD_ID in Render for instant sync.',
 		);
 	}
 
@@ -215,48 +317,162 @@ export async function registerSlashCommands(
 	return registeredNames;
 }
 
+function buildHelpComponents(selectedCmd?: string): any[] {
+	if (selectedCmd) {
+		return [
+			{
+				type: 1,
+				components: [
+					{
+						type: 2,
+						style: 1,
+						label: 'All Slash Commands',
+						custom_id: `${MENU_CUSTOM_ID_PREFIX}help`,
+					},
+					{
+						type: 2,
+						style: 2,
+						label: 'Stats',
+						custom_id: `${MENU_CUSTOM_ID_PREFIX}stats`,
+					},
+					{
+						type: 2,
+						style: 2,
+						label: 'Get Script',
+						custom_id: `${MENU_CUSTOM_ID_PREFIX}script`,
+					},
+				],
+			},
+		];
+	}
+
+	return [
+		{
+			type: 1,
+			components: [
+				{
+					type: 2,
+					style: 1,
+					label: 'Scan Quests',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}quests`,
+				},
+				{
+					type: 2,
+					style: 3,
+					label: 'Live Countdown',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown`,
+				},
+				{
+					type: 2,
+					style: 2,
+					label: 'Stats',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}stats`,
+				},
+				{
+					type: 2,
+					style: 2,
+					label: 'Get Script',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}script`,
+				},
+				{
+					type: 2,
+					style: 2,
+					label: 'Ping',
+					custom_id: `${MENU_CUSTOM_ID_PREFIX}ping`,
+				},
+			],
+		},
+	];
+}
+
+function formatCategoryCommands(
+	category: CommandDocEntry['category'],
+): string {
+	return COMMAND_DOCS.filter((c) => c.category === category)
+		.map((c) => `\`${c.usage}\`\n> ${c.summary}`)
+		.join('\n');
+}
+
 async function handleHelp(
 	client: Pick<Client, 'api'>,
 	interaction: any,
 	context: CommandRuntimeContext,
 ): Promise<void> {
+	const requestedCmd = String(
+		getOptionValue<string>(interaction, 'command') || '',
+	)
+		.trim()
+		.replace(/^\//, '');
 	const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${context.applicationId}&permissions=2147534848&scope=bot%20applications.commands`;
+
+	if (requestedCmd) {
+		const doc = COMMAND_DOCS.find((c) => c.name === requestedCmd);
+		if (!doc) {
+			await client.api.interactions.reply(interaction.id, interaction.token, {
+				flags: MSG_FLAG_EPHEMERAL,
+				content: `No help entry found for \`/${requestedCmd}\`. Run \`/help\` to list all ${COMMAND_DOCS.length} commands.`,
+			});
+			return;
+		}
+		await client.api.interactions.reply(interaction.id, interaction.token, {
+			embeds: [
+				{
+					title: `Kyoka Quest — Command /${doc.name}`,
+					color: 0x5865f2,
+					description: doc.summary,
+					fields: [
+						{ name: 'Syntax', value: `\`${doc.usage}\``, inline: true },
+						{ name: 'Category', value: doc.category, inline: true },
+						{ name: 'How It Works', value: doc.details, inline: false },
+					],
+					footer: { text: 'Tip: Click All Slash Commands below to view the full menu.' },
+				},
+			],
+			components: buildHelpComponents(doc.name),
+		});
+		return;
+	}
+
+	const stats = context.db.getStats();
+	const activeCount = (context.runtime.activeQuests || []).filter(
+		(q) => q.status === 'Running',
+	).length;
+
 	await client.api.interactions.reply(interaction.id, interaction.token, {
 		embeds: [
 			{
-				title: 'Kyoka Quest — Commands & Guide',
+				title: `⚡ Kyoka Quest — Complete Help Menu (${COMMAND_DOCS.length} Commands)`,
 				color: 0x5865f2,
 				description:
-					'Hybrid Discord Quest Bot combining automated quest completion with live countdowns and DevTools fallback.',
+					'Every slash command registered in Kyoka Quest is grouped below. Pass `/help command:<name>` or tap any quick button below.',
 				fields: [
 					{
-						name: 'Slash Commands',
+						name: '🎯 Quest Automation Commands',
+						value: formatCategoryCommands('Quests'),
+					},
+					{
+						name: '🔐 Account & Token Security',
+						value: formatCategoryCommands('Account & Token'),
+					},
+					{
+						name: '🛠️ Utility & Monitoring',
+						value: formatCategoryCommands('Utility & Status'),
+					},
+					{
+						name: '⚙️ Live Status & Setup',
 						value: [
-							'`/help` — Show this command list & invite link',
-							'`/ping` — Check bot latency & 24/7 health status',
-							'`/stats` — Database stats & recent completed quests',
-							'`/countdown` — Live timers & progress bars for active quests',
-							'`/script` — Download Auto-Quest console script (`code.js`)',
-							'`/quests` — Scan live available quests on your account',
-							'`/run` — Start completing available quests now',
-							'`/set-token` — Privately save your User token (ephemeral)',
-							'`/remove-token` — Delete your saved User token',
+							`• **Gateway:** ${context.runtime.discordConnected ? 'Online 24/7' : 'Connecting'} • **Active Quests:** ${activeCount} • **Saved Tokens:** ${stats.configured_accounts}`,
+							'• **Run Quests:** Use `/set-token` (encrypted, ephemeral) then `/quests` or `/run`, **or** tap `Get Script` (`/script`) for zero-token Discord Console mode.',
+							`• **Missing `/` in another server?** [Re-invite with applications.commands scope](${inviteUrl})`,
 						].join('\n'),
 					},
-					{
-						name: 'How Quest Execution Works',
-						value:
-							'Discord restricts `/quests/@me` to User accounts (bots cannot enroll directly). Either:\n' +
-							'1. Run `/set-token` (or set `USER_TOKEN` on Render) and use `/quests` & `/run`, **or**\n' +
-							'2. Run `/script` to get `kyoka-auto-quest.js` and paste it in Discord Desktop/Browser Console (`Ctrl+Shift+I`) with zero server token.',
-					},
-					{
-						name: 'Not seeing commands in another server?',
-						value: `[Re-invite Kyoka Quest with applications.commands scope](${inviteUrl})`,
-					},
 				],
+				footer: {
+					text: `All ${COMMAND_DOCS.length} slash commands synced • Use buttons below for quick actions`,
+				},
 			},
 		],
+		components: buildHelpComponents(),
 	});
 }
 
@@ -675,15 +891,23 @@ async function handleRun(
 }
 
 /**
- * Route incoming Discord Application Command interactions to their handlers.
+ * Route incoming Discord Application Command & Help-Menu Button interactions.
  */
 export async function handleInteraction(
 	client: Pick<Client, 'api'>,
 	interaction: any,
 	context: CommandRuntimeContext,
 ): Promise<void> {
-	if (interaction?.type !== INTERACTION_TYPE_APP_COMMAND) return;
-	const commandName = String(interaction?.data?.name || '');
+	let commandName = '';
+	if (interaction?.type === INTERACTION_TYPE_APP_COMMAND) {
+		commandName = String(interaction?.data?.name || '');
+	} else if (interaction?.type === INTERACTION_TYPE_MESSAGE_COMPONENT) {
+		const customId = String(interaction?.data?.custom_id || '');
+		if (!customId.startsWith(MENU_CUSTOM_ID_PREFIX)) return;
+		commandName = customId.slice(MENU_CUSTOM_ID_PREFIX.length);
+	} else {
+		return;
+	}
 
 	try {
 		switch (commandName) {

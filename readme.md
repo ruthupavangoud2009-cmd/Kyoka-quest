@@ -13,13 +13,14 @@ An automated **24/7 Discord Quest runner** with a built-in Render keep-alive web
 
 ## ✨ Features
 
-- **Discord Slash Commands (`/`) + Hybrid Quest Mode (`src/commands.ts`)**
+- **Discord Slash Commands (`/`) + Interactive Help Menu (`src/commands.ts`)**
   - Registers 9 slash commands automatically when connected with a Bot `TOKEN`:
-    - `/help`, `/ping`, `/stats`, `/countdown`, `/script`, `/quests`, `/run`, `/set-token`, `/remove-token`
+    - `/help [command]` *(Interactive command menu with quick buttons + per-command details)*
+    - `/ping`, `/stats`, `/countdown`, `/script`, `/quests`, `/run`, `/set-token`, `/remove-token`
   - Includes **Auto-Quest-Discord** integration (`src/questCatalog.ts` + `code.js`): live quest countdown timers, reward detection, `QUEST_DB` metadata, and `/script` DevTools fallback (`code.js`) so users never have to share a user token if they prefer running quests locally in Discord Desktop/Browser.
 - **24/7 Render Web Service Ready (`src/server.ts` + `render.yaml`)**
   - Binds automatically to `process.env.PORT` (default `10000`) so Render health checks stay green.
-  - Live HTML status dashboard at `/`, JS script endpoint at `/script`, and JSON telemetry endpoints at `/health` and `/api/stats`.
+  - Live HTML control panel & command menu at `/`, JSON endpoints at `/commands`, `/health`, `/api/stats`, and DevTools JS at `/script`.
   - Runs continuous quest cycles automatically on a configurable interval (`QUEST_CHECK_INTERVAL_MINUTES`, default `30` min).
   - Supports external uptime monitors (UptimeRobot / Cron-Job.org hitting `/health`) plus built-in self-ping when `RENDER_EXTERNAL_URL` is configured.
 - **Persistent Database Across Restarts (`src/database.ts`)**

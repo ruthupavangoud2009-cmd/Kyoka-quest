@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import { COMMAND_DOCS } from './commands';
 import type { KyokaDatabase } from './database';
 import {
 	type ActiveQuestProgress,
@@ -69,6 +70,18 @@ export function startKyokaServer(
 			return;
 		}
 
+		if (url.startsWith('/commands')) {
+			const payload = {
+				bot: 'Kyoka Quest',
+				total: COMMAND_DOCS.length,
+				registeredCommands: runtime.registeredCommands || [],
+				commands: COMMAND_DOCS,
+			};
+			res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+			res.end(JSON.stringify(payload, null, 2));
+			return;
+		}
+
 		if (url.startsWith('/api/stats')) {
 			const payload = {
 				bot: 'Kyoka Quest',
@@ -125,6 +138,15 @@ export function startKyokaServer(
 					.join('')
 			: '<tr><td colspan="4" style="text-align:center;color:#99aab5;">No quests recorded yet. Waiting for first cycle.</td></tr>';
 
+		const commandRows = COMMAND_DOCS.map(
+			(cmd) =>
+				`<tr>
+					<td><code>${escapeHtml(cmd.usage)}</code></td>
+					<td>${escapeHtml(cmd.category)}</td>
+					<td>${escapeHtml(cmd.summary)}<br><small style="color:#949ba4;">${escapeHtml(cmd.details)}</small></td>
+				</tr>`,
+		).join('');
+
 		const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -166,7 +188,14 @@ export function startKyokaServer(
       <div class="stat"><label>Database Engine</label><strong>${escapeHtml(stats.db_engine.toUpperCase())}</strong></div>
       <div class="stat"><label>Slash Commands</label><strong>${cmdList.length} (${cmdList.length ? escapeHtml(cmdList.slice(0, 3).join(', ')) + '...' : 'User mode'})</strong></div>
     </div>
-    <p style="margin:12px 0 0;color:#b5bac1;font-size:0.88rem;">DevTools Script: <a href="/script">/script</a> • Health Check: <a href="/health">/health</a></p>
+    <p style="margin:12px 0 0;color:#b5bac1;font-size:0.88rem;">Commands JSON: <a href="/commands">/commands</a> • DevTools Script: <a href="/script">/script</a> • Health Check: <a href="/health">/health</a></p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0;">📖 All Discord Slash Commands (${COMMAND_DOCS.length})</h2>
+    <table>
+      <thead><tr><th>Command</th><th>Category</th><th>Description</th></tr></thead>
+      <tbody>${commandRows}</tbody>
+    </table>
   </div>
   <div class="card">
     <h2 style="margin-top:0;">⏳ Live Quest Countdown</h2>

@@ -23,6 +23,7 @@ import {
 	renderProgressBar,
 } from '../src/questCatalog.ts';
 import {
+	COMMAND_DOCS,
 	KYOKA_SLASH_COMMANDS,
 	handleInteraction,
 	registerSlashCommands,
@@ -127,8 +128,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
+		assert.ok(html.includes('All Discord Slash Commands (9)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
+
+		const commandsRes = await fetch(`${baseUrl}/commands`);
+		assert.equal(commandsRes.status, 200);
+		const commandsJson = (await commandsRes.json()) as any;
+		assert.equal(commandsJson.total, 9);
+		assert.equal(commandsJson.commands.length, 9);
 
 		const scriptRes = await fetch(`${baseUrl}/script`);
 		assert.equal(scriptRes.status, 200);
@@ -469,6 +477,36 @@ test('Discord slash commands register and all 9 command handlers respond properl
 		});
 
 		await handleInteraction(mockClient, makeIx('help'), context);
+		const helpReply = replies.at(-1);
+		assert.ok(helpReply.payload.embeds[0].title.includes('Complete Help Menu (9 Commands)'));
+		assert.equal(helpReply.payload.embeds[0].fields.length, 4);
+		assert.equal(helpReply.payload.components[0].components.length, 5);
+		assert.deepEqual(
+			COMMAND_DOCS.map((c) => c.name).sort(),
+			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
+		);
+
+		// /help command:run opens specific command details + Back button
+		await handleInteraction(mockClient, makeIx('help', [{ name: 'command', value: 'run' }]), context);
+		const runHelpReply = replies.at(-1);
+		assert.ok(runHelpReply.payload.embeds[0].title.includes('/run'));
+		assert.equal(runHelpReply.payload.components[0].components[0].custom_id, 'kyoka_menu:help');
+
+		// Help menu interactive button click (type: 3) dispatches to stats handler cleanly
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'btn-stats',
+				token: 'tok-btn-stats',
+				application_id: 'app-123',
+				user: { id: 'u-caller', username: 'Caller' },
+				data: { custom_id: 'kyoka_menu:stats' },
+			},
+			context,
+		);
+		assert.ok(replies.at(-1).payload.embeds[0].title.includes('Persistent Stats'));
+
 		await handleInteraction(mockClient, makeIx('stats'), context);
 		await handleInteraction(mockClient, makeIx('countdown'), context);
 		await handleInteraction(mockClient, makeIx('script'), context);
