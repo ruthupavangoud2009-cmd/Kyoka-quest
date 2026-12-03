@@ -64,20 +64,46 @@ function buildArgsForCommand(
 	const { command, positional, kv, rawTail } = parsed;
 	const args: Record<string, any> = { ...kv };
 
-	// Owner top-level shortcuts (k!prefix !, k!interval 10, k!runall, k!sync, k!say hi, k!gate on)
+	// Owner top-level shortcuts (?prefix !, ?interval 10, ?runall, ?botadmin add @user, ?ban @user, etc.)
 	if (
-		['prefix', 'interval', 'autoclaim', 'excluded', 'runall', 'sync', 'say', 'dbclear', 'gate', 'gatetext'].includes(
-			command,
-		)
+		[
+			'prefix',
+			'interval',
+			'autoclaim',
+			'excluded',
+			'runall',
+			'sync',
+			'say',
+			'dbclear',
+			'backup',
+			'gate',
+			'gatetext',
+			'gatescope',
+			'botadmin',
+			'coowner',
+			'ban',
+			'unban',
+			'skip',
+			'unskip',
+			'accounts',
+			'checkuser',
+		].includes(command)
 	) {
 		return {
 			commandName: 'owner',
 			args: {
 				action: command,
-				value: positional[0] ? rawTail : undefined,
+				value: command === 'say' ? (rawTail || undefined) : positional[0],
 				extra: positional[1],
 			},
 		};
+	}
+
+	if (command === 'profile' || command === 'whoami') {
+		return { commandName: 'profile', args: { target: positional[0] } };
+	}
+	if (command === 'leaderboard' || command === 'top') {
+		return { commandName: 'top', args };
 	}
 
 	switch (command) {
@@ -133,12 +159,14 @@ function buildArgsForCommand(
 			return { commandName: 'quest-info', args };
 		case 'set-token':
 		case 'settoken':
+		case 'link':
 			if (!args.token && positional[0]) args.token = positional[0];
-			return { commandName: 'set-token', args };
+			return { commandName: 'link', args };
 		case 'remove-token':
 		case 'removetoken':
 		case 'deltoken':
-			return { commandName: 'remove-token', args };
+		case 'unlink':
+			return { commandName: 'unlink', args };
 		case 'rpc':
 		case 'status': {
 			if (command === 'status') {
@@ -305,7 +333,7 @@ export async function handlePrefixMessage(
 	const inDm = !message.guild_id;
 
 	// Protect user tokens pasted in public server channels
-	if (commandName === 'set-token' && !inDm) {
+	if ((commandName === 'set-token' || commandName === 'link') && !inDm) {
 		try {
 			await (client.api as any).channels.deleteMessage(
 				String(message.channel_id),
@@ -315,7 +343,7 @@ export async function handlePrefixMessage(
 			// Ignore if missing Manage Messages
 		}
 		await (client.api as any).channels.createMessage(String(message.channel_id), {
-			content: `⚠️ Never post your Discord token in public channels! Deleted/ignored for safety — use \`/set-token\` (invisible ephemeral reply) or DM me \`${prefix}settoken <token>\`.`,
+			content: `⚠️ Never post your Discord token in public channels! Deleted/ignored for safety — use \`/link\` or \`/set-token\` (invisible ephemeral reply), or DM me \`${prefix}link <token>\`.`,
 		});
 		return true;
 	}

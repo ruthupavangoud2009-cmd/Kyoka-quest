@@ -31,7 +31,7 @@ import {
 	registerSlashCommands,
 	type CommandRuntimeContext,
 } from '../src/commands.ts';
-import { HELP_SELECT_ID } from '../src/helpUi.ts';
+import { HELP_SELECT_ID, QUEST_SELECT_ID, RPC_SELECT_ID } from '../src/helpUi.ts';
 import { handlePrefixMessage, tokenizePrefixArgs } from '../src/prefix.ts';
 import {
 	RPC_PRESETS,
@@ -139,25 +139,30 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (13)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (17)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 13);
-		assert.equal(commandsJson.commands.length, 13);
+		assert.equal(commandsJson.total, 17);
+		assert.equal(commandsJson.commands.length, 17);
 
-		const rpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
-		assert.equal(rpcScriptRes.status, 200);
-		const rpcScriptBody = await rpcScriptRes.text();
-		assert.ok(rpcScriptBody.includes('discord-rpc'));
+		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
+		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
+		assert.equal(publicRpcScriptRes.status, 403);
+		const publicScriptRes = await fetch(`${baseUrl}/script`);
+		assert.equal(publicScriptRes.status, 403);
 
-		const scriptRes = await fetch(`${baseUrl}/script`);
-		assert.equal(scriptRes.status, 200);
-		const scriptBody = await scriptRes.text();
-		assert.ok(scriptBody.includes('QuestsStore'));
+		process.env.DASHBOARD_KEY = 'secret-key-99';
+		const authRpcScriptRes = await fetch(`${baseUrl}/rpc-script?key=secret-key-99`);
+		assert.equal(authRpcScriptRes.status, 200);
+		assert.ok((await authRpcScriptRes.text()).includes('discord-rpc'));
+		const authScriptRes = await fetch(`${baseUrl}/script?key=secret-key-99`);
+		assert.equal(authScriptRes.status, 200);
+		assert.ok((await authScriptRes.text()).includes('QuestsStore'));
+		delete process.env.DASHBOARD_KEY;
 	} finally {
 		await srv.stop();
 		db.close();
@@ -376,7 +381,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 13);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 17);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -451,13 +456,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 13);
+		assert.equal(syncedGlobal.length, 17);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 13);
+		assert.equal(syncedGuild.length, 17);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -542,7 +547,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		// Modular /help hub + select menu dropdown + single command ref
 		await handleInteraction(mockClient, makeIx('help'), context);
 		const helpReply = replies.at(-1);
-		assert.ok(helpReply.payload.embeds[0].title.includes('Command Hub (13 Commands)'));
+		assert.ok(helpReply.payload.embeds[0].title.includes('Command Hub (17 Commands)'));
 		assert.equal(helpReply.payload.components[0].components[0].custom_id, HELP_SELECT_ID);
 
 		await handleInteraction(
@@ -564,8 +569,45 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		await handleInteraction(mockClient, makeIx('quest-info', [{ name: 'query', value: 'Minecraft' }]), context);
 		await handleInteraction(mockClient, makeIx('countdown'), context);
-		await handleInteraction(mockClient, makeIx('script'), context);
+
+		// /script MUST be private & owner-only (blocked for regular user, ephemeral for owner)
+		await handleInteraction(mockClient, makeIx('script', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Private Owner Command'));
+		assert.equal(replies.at(-1).payload.flags, 64);
+
+		await handleInteraction(mockClient, makeIx('script', [], 'owner-1'), context);
+		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal(replies.at(-1).payload.files[0].name, 'kyoka-auto-quest.js');
+
 		await handleInteraction(mockClient, makeIx('ping'), context);
+
+		// /welcome panel & Quest Selector Dropdown (pick specific quest or Run ALL)
+		await handleInteraction(mockClient, makeIx('welcome', [], 'owner-1'), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Welcome to Kyoka Quest'));
+
+		// Save user token first, then /welcome shows Quest Selector Dropdown + selecting quest:q1 runs it
+		await handleInteraction(mockClient, makeIx('set-token', [{ name: 'token', value: 'user-tok' }]), context);
+		await handleInteraction(mockClient, makeIx('welcome'), context);
+		assert.equal(edits.at(-1).payload.components[0].components[0].custom_id, QUEST_SELECT_ID);
+
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'sel-q1',
+				token: 'tok-sel-q1',
+				application_id: 'app-123',
+				user: { id: 'u-caller', username: 'Caller' },
+				data: { custom_id: QUEST_SELECT_ID, values: ['quest:q1'] },
+			},
+			context,
+		);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Started 1 Quest(s)'));
+
+		// Owner backup snapshot export
+		await handleInteraction(mockClient, makeIx('owner', [{ name: 'action', value: 'backup' }], 'owner-1'), context);
+		assert.equal(replies.at(-1).payload.files[0].name, 'kyoka-quest-backup.json');
+		assert.equal(replies.at(-1).payload.flags, 64);
 
 		// Owner & Bot Admin RPC controls + Custom Modal + Desktop IPC script
 		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }], 'u-caller'), context);
@@ -634,11 +676,33 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		await handleInteraction(mockClient, makeIx('remove-token'), context);
 		assert.equal(db.getUserToken('u-caller'), null);
 
-		// Prefix commands: k!help, k!prefix !, !ping, @mention & public token deletion protection
-		assert.equal(tokenizePrefixArgs('rpc game "GTA VI" details="Lobby"')?.kv.details, 'Lobby');
+		// Default prefix '*' + hardcoded Owner 1505515188991033409 + *botadmin add @mention + *link + *prefix ! + RPC dropdown
+		assert.equal(db.getPrefix(), '*');
 		await handlePrefixMessage(
 			mockClient,
-			{ id: 'm1', channel_id: 'ch1', guild_id: 'g1', content: 'k!prefix !', author: { id: 'owner-1', username: 'Owner' } },
+			{ id: 'm0', channel_id: 'ch1', guild_id: 'g1', content: '*botadmin add <@998877665544332211>', author: { id: '1505515188991033409', username: 'MainOwner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(db.getAdmins().includes('998877665544332211'));
+
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'sel-rpc-preset',
+				token: 'tok-sel-rpc-preset',
+				application_id: 'app-123',
+				user: { id: '998877665544332211', username: 'AddedAdmin' },
+				data: { custom_id: RPC_SELECT_ID, values: ['preset:minecraft'] },
+			},
+			context,
+		);
+		assert.equal(appliedRpcs.at(-1).preset, 'minecraft');
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm1', channel_id: 'ch1', guild_id: 'g1', content: '*prefix !', author: { id: '1505515188991033409', username: 'MainOwner' } },
 			context,
 			'app-123',
 		);
@@ -646,11 +710,19 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		await handlePrefixMessage(
 			mockClient,
-			{ id: 'm2', channel_id: 'ch1', guild_id: 'g1', content: '!settoken leaked-token', author: { id: 'u-caller', username: 'Caller' } },
+			{ id: 'm2', channel_id: 'ch1', guild_id: 'g1', content: '!link leaked-token', author: { id: 'u-caller', username: 'Caller' } },
 			context,
 			'app-123',
 		);
 		assert.equal(messagesDeleted.length, 1);
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm2b', channel_id: 'dm1', content: '!profile', author: { id: '1505515188991033409', username: 'MainOwner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('1505515188991033409'));
 
 		await handlePrefixMessage(
 			mockClient,

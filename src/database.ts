@@ -106,6 +106,8 @@ export class KyokaDatabase {
 	public readonly backupJsonPath: string;
 	public engine: 'sqlite' | 'json' = 'sqlite';
 	private sqliteDb: any = null;
+	private cloudSyncTimer: NodeJS.Timeout | null = null;
+	private initialized = false;
 	private jsonData: JsonStoreShape = {
 		bot_state: {},
 		quests: {},
@@ -168,8 +170,8 @@ export class KyokaDatabase {
 			this.loadJsonFromDisk();
 		}
 
-		// Optionally restore snapshot from GitHub Gist if local DB is empty (helpful on Render ephemeral disks)
-		if (this.getIntSetting('total_cycles', 0) === 0) {
+		// Optionally restore snapshot from GitHub Gist if local DB is fresh (helpful on Render ephemeral disks)
+		if (this.getIntSetting('total_cycles', 0) === 0 && this.listUserConfigs().length === 0) {
 			await this.restoreFromCloudIfConfigured();
 		}
 
@@ -181,6 +183,7 @@ export class KyokaDatabase {
 			this.setSetting('started_at', now);
 		}
 		this.setSetting('last_boot_at', now);
+		this.initialized = true;
 		this.writeJsonSnapshot();
 	}
 
@@ -236,9 +239,21 @@ export class KyokaDatabase {
 			} else {
 				this.saveJsonToDisk(this.jsonData);
 			}
+			if (this.initialized && process.env.DB_GIST_ID && process.env.GITHUB_TOKEN) {
+				this.queueCloudSync();
+			}
 		} catch {
 			// Best-effort snapshot backup
 		}
+	}
+
+	private queueCloudSync(): void {
+		if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
+		this.cloudSyncTimer = setTimeout(() => {
+			this.cloudSyncTimer = null;
+			void this.syncToCloud();
+		}, 500);
+		this.cloudSyncTimer.unref();
 	}
 
 	getSetting(key: string): string | null {
@@ -641,7 +656,7 @@ export class KyokaDatabase {
 		if (legacyEnv && !legacyEnv.includes('/') && legacyEnv.length <= 6) {
 			return legacyEnv;
 		}
-		return 'k!';
+		return '*';
 	}
 
 	setPrefix(prefix: string): void {
@@ -834,7 +849,19 @@ export class KyokaDatabase {
 		return this.getRecentQuests(limit);
 	}
 
+	exportBackupSnapshotJson(): string {
+		this.writeJsonSnapshot();
+		return fs.existsSync(this.backupJsonPath)
+			? fs.readFileSync(this.backupJsonPath, 'utf8')
+			: JSON.stringify(this.jsonData, null, 2);
+	}
+
 	close(): void {
+		if (this.cloudSyncTimer) {
+			clearTimeout(this.cloudSyncTimer);
+			this.cloudSyncTimer = null;
+		}
+		this.initialized = false;
 		this.writeJsonSnapshot();
 		if (this.sqliteDb && typeof this.sqliteDb.close === 'function') {
 			try {

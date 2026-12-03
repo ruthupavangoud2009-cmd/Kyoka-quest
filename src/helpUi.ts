@@ -2,6 +2,8 @@ import { RPC_PRESETS, type RpcConfig, describeRpcConfig } from './rpc';
 import type { ServerRuntimeStatus } from './server';
 
 export const HELP_SELECT_ID = 'kyoka_help_select';
+export const QUEST_SELECT_ID = 'kyoka_quest_select';
+export const RPC_SELECT_ID = 'kyoka_rpc_select';
 export const HELP_TAB_PREFIX = 'kyoka_help:';
 export const MENU_CUSTOM_ID_PREFIX = 'kyoka_menu:';
 export const RPC_BTN_PREFIX = 'kyoka_rpc:';
@@ -79,13 +81,23 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Finds quest metadata, default durations, and past SQLite execution logs without making rate-limited Discord API requests.',
 	},
 	{
+		name: 'welcome',
+		category: 'Utility & Status',
+		usage: '/welcome',
+		prefixUsage: '{prefix}welcome',
+		summary: 'Guided welcome panel with interactive Quest Selector (run all or pick 1)',
+		details:
+			'Opens the Kyoka Quest Welcome & Launcher UI where you can verify access, pick individual quests or Run All from a dropdown, and track live countdowns.',
+	},
+	{
 		name: 'script',
-		category: 'Quests & Rewards',
+		category: 'Owner Only',
 		usage: '/script',
 		prefixUsage: '{prefix}script',
-		summary: 'Download Auto-Quest DevTools script (zero server token needed)',
+		summary: 'Private Owner-Only DevTools script (ephemeral, never shared publicly)',
 		details:
-			'Attaches kyoka-auto-quest.js (code.js) with guided Console instructions for running quests directly on your PC Discord client.',
+			'Private owner utility: attaches kyoka-auto-quest.js ephemerally to the bot owner only.',
+		ownerOnly: true,
 	},
 	{
 		name: 'rpc',
@@ -95,6 +107,33 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 		summary: 'Rich Presence Studio (Minecraft, GTA6 Troll, Spotify, Twitch)',
 		details:
 			'Launch with no args for 1-click presets + Custom Modal Builder, export Desktop IPC JS with buttons, or set live Bot/User Gateway RPC.',
+		ownerOnly: true,
+	},
+	{
+		name: 'link',
+		category: 'Account & Tokens',
+		usage: '/link <token>',
+		prefixUsage: '{prefix}link <token> (DM recommended)',
+		summary: 'Link & privately encrypt your Discord User token (remembered 24/7)',
+		details:
+			'Validates a User session token (rejects Bot tokens), encrypts it with AES-256-GCM in SQLite/Cloud, and deletes accidental public prefix leaks.',
+	},
+	{
+		name: 'unlink',
+		category: 'Account & Tokens',
+		usage: '/unlink',
+		prefixUsage: '{prefix}unlink',
+		summary: 'Unlink & delete your saved User token from Kyoka Quest',
+		details: 'Removes your encrypted User token record from SQLite immediately.',
+	},
+	{
+		name: 'status',
+		category: 'RPC & Presence',
+		usage: '/status <online|idle|dnd|invisible|text>',
+		prefixUsage: '{prefix}status <online|idle|dnd|invisible|text>',
+		summary: 'Quickly change bot online status or custom status text (Owner/Admin)',
+		details:
+			'Owner & Bot Admin shortcut to switch bot status (online, idle, dnd, invisible) or set a custom status line immediately.',
 		ownerOnly: true,
 	},
 	{
@@ -333,29 +372,29 @@ export function buildModuleHelpEmbed(params: {
 				{
 					name: '🧭 3-Step Guided Setup',
 					value: [
-						`**1.** Authenticate safely with \`/set-token\` *(or use \`/script\` for DevTools zero-token)*`,
-						`**2.** Run \`/quests\` or \`/run\` to complete **all quests (no limit)** + \`/countdown\``,
-						`**3.** Open \`/rpc\` to launch **Minecraft, GTA6 Troll, Spotify, or Twitch** Rich Presence!`,
+						`**1.** Open \`/welcome\` or link your token privately with \`/link\` (\`${params.prefix}link\` in DM)`,
+						`**2.** Pick individual quests or **Run All** in \`/welcome\` / \`/quests\` + watch \`/countdown\``,
+						`**3.** Open \`/rpc\` *(Owner/Admin)* to pick **Minecraft, GTA6 Troll, Spotify, or Twitch** from the dropdown!`,
 					].join('\n'),
 				},
 				{
 					name: '🎯 Quests & Rewards',
-					value: '`/quests` • `/run` • `/claim` • `/countdown` • `/quest-info` • `/script`',
+					value: '`/welcome` • `/quests` • `/run` • `/claim` • `/countdown` • `/quest-info`',
 					inline: true,
 				},
 				{
-					name: '🎮 RPC Studio',
-					value: '`/rpc` *(Interactive presets, modal wizard & desktop IPC)*',
+					name: '🎮 RPC & Status',
+					value: '`/rpc` *(Dropdown + Modal)* • `/status` *(Online/DND/Idle/Text)*',
 					inline: true,
 				},
 				{
 					name: '🔐 Tokens & Utility',
-					value: '`/set-token` • `/remove-token` • `/ping` • `/stats` • `/help`',
+					value: '`/link` • `/unlink` • `/set-token` • `/remove-token` • `/ping` • `/stats` • `/help`',
 					inline: true,
 				},
 				{
-					name: '👑 Owner Admin Shortcuts',
-					value: `\`/owner\` • \`${params.prefix}prefix\` • \`${params.prefix}interval\` • \`${params.prefix}runall\` • \`${params.prefix}sync\``,
+					name: '👑 Owner Admin Controls',
+					value: `\`/owner\` • \`/script\` *(Private)* • \`${params.prefix}prefix\` • \`${params.prefix}interval\` • \`${params.prefix}runall\` • \`${params.prefix}sync\``,
 					inline: false,
 				},
 				{

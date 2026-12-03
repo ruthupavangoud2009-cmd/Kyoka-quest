@@ -67,7 +67,26 @@ export function startKyokaServer(
 			return;
 		}
 
+		const checkDashboardKey = (): boolean => {
+			const expected = (process.env.DASHBOARD_KEY || process.env.OWNER_SECRET || '').trim();
+			if (!expected) return false;
+			const headerKey = String(req.headers['x-kyoka-key'] || '').trim();
+			let queryKey = '';
+			try {
+				const parsed = new URL(url, 'http://localhost');
+				queryKey = parsed.searchParams.get('key') || '';
+			} catch {
+				// Ignore
+			}
+			return headerKey === expected || queryKey === expected;
+		};
+
 		if (url.startsWith('/script')) {
+			if (!checkDashboardKey()) {
+				res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+				res.end('403 Forbidden: Private Owner Script. Use /script in Discord as Bot Owner.');
+				return;
+			}
 			try {
 				const js = getAutoQuestScript();
 				res.writeHead(200, {
@@ -83,6 +102,11 @@ export function startKyokaServer(
 		}
 
 		if (url.startsWith('/rpc-script')) {
+			if (!checkDashboardKey()) {
+				res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+				res.end('403 Forbidden: Private Owner RPC Script. Use /rpc in Discord as Bot Owner.');
+				return;
+			}
 			const js = generateDesktopRpcScript(activeRpc);
 			res.writeHead(200, {
 				'Content-Type': 'application/javascript; charset=utf-8',
@@ -243,7 +267,7 @@ export function startKyokaServer(
       <div class="stat"><label>Database</label><strong>${escapeHtml(stats.db_engine.toUpperCase())}</strong></div>
     </div>
     <p style="margin:12px 0 0;color:#b5bac1;font-size:0.88rem;">
-      Endpoints: <a href="/commands">/commands</a> • <a href="/script">/script</a> (Console JS) • <a href="/rpc-script">/rpc-script</a> (Desktop IPC JS) • <a href="/health">/health</a> • <a href="/api/stats">/api/stats</a>
+      Endpoints: <a href="/commands">/commands</a> • <a href="/health">/health</a> • <a href="/api/stats">/api/stats</a> (Owner scripts are private)
     </p>
   </div>
 

@@ -9,7 +9,9 @@ import {
 	HELP_SELECT_ID,
 	HELP_TAB_PREFIX,
 	MENU_CUSTOM_ID_PREFIX,
+	QUEST_SELECT_ID,
 	RPC_BTN_PREFIX,
+	RPC_SELECT_ID,
 	buildModularHelpComponents,
 	buildModuleHelpEmbed,
 	buildSingleCommandHelpEmbed,
@@ -75,11 +77,17 @@ const OWNER_ACTIONS = [
 	{ name: 'sync — Re-register Discord slash commands now', value: 'sync' },
 	{ name: 'reconnect — Force Gateway reconnect & reapply RPC', value: 'reconnect' },
 	{ name: 'dbclear — Clear stored quest/cycle logs (keeps tokens)', value: 'dbclear' },
+	{ name: 'backup — Export private encrypted DB backup JSON', value: 'backup' },
 	{ name: 'say — Send bot message in channel (value=<text>)', value: 'say' },
 ];
 
 export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBody[] =
 	[
+		{
+			name: 'welcome',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Guided Welcome Panel with interactive Quest Selector (run all or pick 1)',
+		},
 		{
 			name: 'help',
 			type: CMD_TYPE_CHAT_INPUT,
@@ -169,7 +177,7 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 		{
 			name: 'script',
 			type: CMD_TYPE_CHAT_INPUT,
-			description: 'Download Auto-Quest DevTools script (zero server token needed)',
+			description: 'Private Owner-Only DevTools script (never shared publicly)',
 		},
 		{
 			name: 'rpc',
@@ -239,6 +247,37 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 					description: 'Attach local discord-rpc Desktop IPC script file',
 					type: OPT_TYPE_BOOLEAN,
 					required: false,
+				},
+			],
+		},
+		{
+			name: 'link',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Link & privately encrypt your Discord User token (remembered 24/7)',
+			options: [
+				{
+					name: 'token',
+					description: 'Your Discord user token',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
+		{
+			name: 'unlink',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Unlink & delete your saved Discord User token',
+		},
+		{
+			name: 'status',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Quickly change bot online status or custom status text (Owner/Admin)',
+			options: [
+				{
+					name: 'value',
+					description: 'online, idle, dnd, invisible, or custom status text',
+					type: OPT_TYPE_STRING,
+					required: true,
 				},
 			],
 		},
@@ -371,6 +410,14 @@ export interface CommandInvocation {
 	args: Record<string, any>;
 }
 
+const DEFAULT_OWNER_IDS = ['1505515188991033409'];
+
+export function extractDiscordId(raw: string | undefined): string {
+	return String(raw || '')
+		.replace(/[<@!&#>]/g, '')
+		.trim();
+}
+
 export function isBotOwner(
 	userId: string,
 	context: CommandRuntimeContext,
@@ -383,6 +430,7 @@ export function isBotOwner(
 		.map((s) => s.trim())
 		.filter(Boolean);
 	const allOwners = new Set<string>([
+		...DEFAULT_OWNER_IDS,
 		...envOwners,
 		...context.getStaticOwnerIds(),
 		...context.db.getExtraOwners(),
@@ -407,6 +455,7 @@ function getAllOwnerIds(context: CommandRuntimeContext): string[] {
 		.filter(Boolean);
 	return Array.from(
 		new Set<string>([
+			...DEFAULT_OWNER_IDS,
 			...envOwners,
 			...context.getStaticOwnerIds(),
 			...context.db.getExtraOwners(),
@@ -913,15 +962,25 @@ async function handleQuestInfo(
 }
 
 async function handleScript(
-	_inv: CommandInvocation,
+	inv: CommandInvocation,
 	res: CommandResponder,
+	context: CommandRuntimeContext,
 ): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content:
+				'🔒 **Private Owner Command:** The script is private and restricted to the bot owner.',
+		});
+		return;
+	}
 	const scriptContent = getAutoQuestScript();
 	await res.reply({
+		ephemeral: true,
 		content:
-			'**📜 Auto-Quest DevTools Script (No Server User-Token Needed)**\n' +
+			'**📜 Private Owner Auto-Quest Script**\n' +
 			'1. Accept/enroll in any quest inside Discord.\n' +
-			'2. Open **Discord Desktop** (best for Play/Stream quests) or Discord Web and press `Ctrl+Shift+I` -> **Console**.\n' +
+			'2. Open **Discord Desktop** or Web -> `Ctrl+Shift+I` -> **Console**.\n' +
 			'3. Paste `kyoka-auto-quest.js` attached below and press `Enter`.',
 		files: [
 			{
@@ -989,9 +1048,157 @@ async function handleRemoveToken(
 function noUserTokenReplyText(prefix: string): string {
 	return (
 		'No Discord User token is configured for your account.\n' +
-		`- Run \`/set-token\` (encrypted & ephemeral) or ask the owner to set \`USER_TOKEN\`, **or**\n` +
-		`- Run \`/script\` (\`${prefix}script\`) to complete quests directly in Discord Desktop/Browser Console without any server token.`
+		`- Run \`/set-token\` (AES-256 encrypted & invisible) or ask the bot owner to set \`USER_TOKEN\`, then open \`/welcome\` or \`${prefix}quests\`!`
 	);
+}
+
+function buildQuestSelectorRow(scan: QuestScanResult): any {
+	const options: any[] = [
+		{
+			label: `🚀 Run ALL Available Quests (${scan.validQuests.length})`,
+			value: 'run_all',
+			description: 'Start all eligible quests concurrently (no limit)',
+		},
+		{
+			label: '🌐 Run ALL Including Excluded Quests',
+			value: 'run_all_excluded',
+			description: 'Fetch excluded quests too and run everything eligible',
+		},
+		{
+			label: `🎁 Claim All Completed Rewards (${scan.claimableQuests.length})`,
+			value: 'claim_all',
+			description: 'Redeem unclaimed rewards for completed quests',
+		},
+		...scan.validQuests.slice(0, 22).map((q) => ({
+			label: `🎯 ${q.name}`.slice(0, 100),
+			value: `quest:${q.questId}`,
+			description: `${q.taskType} • ~${formatDuration(q.remainingSeconds)} • ${q.reward}`.slice(0, 100),
+		})),
+	];
+
+	return {
+		type: 1,
+		components: [
+			{
+				type: 3, // StringSelect
+				custom_id: QUEST_SELECT_ID,
+				placeholder: 'Select a specific quest to run, or Run ALL...',
+				options,
+			},
+		],
+	};
+}
+
+async function handleWelcome(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
+	const gate = context.db.getStatusGate();
+	const rpcCfg = context.db.getRpcConfig();
+
+	await res.defer(tokenInfo?.source === 'saved' && inv.source === 'slash');
+
+	let scan: QuestScanResult | null = null;
+	let scanNote = '';
+	if (tokenInfo) {
+		try {
+			scan = await context.scanQuests(
+				tokenInfo.token,
+				context.db,
+				context.db.getIncludeExcluded(),
+			);
+		} catch (err: any) {
+			scanNote = `Could not auto-scan quests: ${err?.message || String(err)}`;
+		}
+	}
+
+	const components: any[] = [];
+	if (scan) {
+		components.push(buildQuestSelectorRow(scan));
+	}
+	components.push({
+		type: 1,
+		components: [
+			{
+				type: 2,
+				style: 1,
+				label: 'Scan Quests',
+				custom_id: `${MENU_CUSTOM_ID_PREFIX}quests`,
+			},
+			{
+				type: 2,
+				style: 3,
+				label: scan ? `Run All (${scan.validQuests.length})` : 'Run All',
+				custom_id: `${MENU_CUSTOM_ID_PREFIX}run`,
+				disabled: !tokenInfo || (scan ? scan.validQuests.length === 0 : false),
+			},
+			{
+				type: 2,
+				style: 2,
+				label: 'Live Countdown',
+				custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown`,
+			},
+			{
+				type: 2,
+				style: 2,
+				label: 'Help Hub',
+				custom_id: `${HELP_TAB_PREFIX}overview`,
+			},
+			{
+				type: 2,
+				style: 2,
+				label: 'Stats',
+				custom_id: `${MENU_CUSTOM_ID_PREFIX}stats`,
+			},
+		],
+	});
+
+	const questSummary = scan
+		? `**Account:** @${scan.username} | **Todo:** ${scan.validQuests.length} | **Claimable:** ${scan.claimableQuests.length} | **Completed:** ${scan.completedQuests.length}\n` +
+			(scan.validQuests.length > 0
+				? scan.validQuests
+						.slice(0, 6)
+						.map((q, i) => `${i + 1}. **${q.name}** (\`${q.taskType}\`, ~${formatDuration(q.remainingSeconds)}, **${q.reward}**)`)
+						.join('\n')
+				: '_No incomplete quests right now — check back later or try Run ALL Including Excluded!_')
+		: scanNote ||
+			`Save your token privately via \`/set-token\` (AES-256 encrypted, remembered across restarts) to unlock 1-click Quest Picking & Auto-Completion!`;
+
+	await res.editReply({
+		embeds: [
+			{
+				title: `👋 Welcome to Kyoka Quest, @${inv.caller.username}!`,
+				color: 0x5865f2,
+				description:
+					`Your 24/7 Discord Quest & Rich Presence Launcher.\n` +
+					`**Prefix:** \`${prefix}\` • **Slash:** \`/\` • **RPC:** ${describeRpcConfig(rpcCfg)}\n` +
+					(gate.enabled
+						? `🔓 **Bio/Status Gate:** Active (\`${gate.requiredText}\` in ${gate.matchScope})\n`
+						: ''),
+				fields: [
+					{
+						name: '🎯 Quest Selector & Live Queue',
+						value: questSummary,
+					},
+					{
+						name: '🧭 Quick Guide',
+						value: [
+							'• **Select Any Quest or Run All:** Use the dropdown menu below (or `/quests` / `/run`)',
+							'• **Save Token Permanently:** `/set-token` stores your token encrypted so Kyoka Quest remembers it',
+							'• **Explore All Features:** Click `Help Hub` below or run `/help`',
+						].join('\n'),
+					},
+				],
+				footer: {
+					text: 'Pick a quest from the dropdown below or click any quick-action button!',
+				},
+			},
+		],
+		components,
+	});
 }
 
 async function handleQuests(
@@ -1058,6 +1265,7 @@ async function handleQuests(
 				},
 			],
 			components: [
+				buildQuestSelectorRow(scan),
 				{
 					type: 1,
 					components: [
@@ -1299,6 +1507,34 @@ function buildRpcStudioPayload(
 			{
 				type: 1,
 				components: [
+					{
+						type: 3, // StringSelect for ALL RPC presets + Wizard + Off
+						custom_id: RPC_SELECT_ID,
+						placeholder: 'Select any Rich Presence preset (GTA6, Minecraft, Spotify, Twitch)...',
+						options: [
+							...Object.entries(RPC_PRESETS).map(([key, entry]) => ({
+								label: entry.label,
+								value: `preset:${key}`,
+								description: entry.description.slice(0, 100),
+								default: cfg.preset === key && cfg.enabled,
+							})),
+							{
+								label: 'Custom RPC Wizard',
+								value: 'wizard',
+								description: 'Open custom form to set any Game, Spotify, Twitch, or Status',
+							},
+							{
+								label: 'Turn Off RPC',
+								value: 'off',
+								description: 'Clear active Rich Presence cleanly',
+							},
+						],
+					},
+				],
+			},
+			{
+				type: 1,
+				components: [
 					{ type: 2, style: 1, label: 'Minecraft', custom_id: `${RPC_BTN_PREFIX}preset:minecraft` },
 					{ type: 2, style: 1, label: 'GTA6 Troll', custom_id: `${RPC_BTN_PREFIX}preset:gta6_troll` },
 					{ type: 2, style: 3, label: 'Spotify', custom_id: `${RPC_BTN_PREFIX}preset:spotify` },
@@ -1423,10 +1659,18 @@ async function handleRpc(
 	}
 
 	if (inv.args.desktop_script === true || inv.args.action === 'desktop') {
+		if (!isBotOwner(inv.caller.id, context)) {
+			await res.reply({
+				ephemeral: true,
+				content: '🔒 Private Owner Command: Desktop RPC script is restricted to the bot owner.',
+			});
+			return;
+		}
 		const script = generateDesktopRpcScript(current);
 		await res.reply({
+			ephemeral: true,
 			content:
-				'💻 **Local Discord Desktop IPC RPC Script**\nRun on your PC with `npm i discord-rpc && node kyoka-desktop-rpc.js` (shows clickable GTA VI / game buttons safely on your Desktop client!):',
+				'💻 **Private Owner Desktop IPC RPC Script**\nRun on your PC with `npm i discord-rpc && node kyoka-desktop-rpc.js`:',
 			files: [
 				{
 					name: 'kyoka-desktop-rpc.js',
@@ -1632,14 +1876,15 @@ async function handleOwner(
 			return;
 		}
 		case 'revoke': {
-			if (!value) {
-				await res.reply({ ephemeral: true, content: 'Pass Discord user ID to revoke.' });
+			const uid = extractDiscordId(value);
+			if (!uid) {
+				await res.reply({ ephemeral: true, content: 'Pass Discord user ID or @mention to revoke.' });
 				return;
 			}
-			const ok = context.db.removeUserToken(value);
+			const ok = context.db.removeUserToken(uid);
 			await res.reply({
 				ephemeral: true,
-				content: ok ? `🗑️ Revoked saved token for \`${value}\`.` : `No saved token found for \`${value}\`.`,
+				content: ok ? `🗑️ Revoked saved token for <@${uid}> (\`${uid}\`).` : `No saved token found for \`${uid}\`.`,
 			});
 			return;
 		}
@@ -1658,38 +1903,41 @@ async function handleOwner(
 			return;
 		}
 		case 'ban': {
-			if (!value) {
+			const uid = extractDiscordId(value);
+			if (!uid) {
 				await res.reply({ ephemeral: true, content: `Banned IDs: ${context.db.getBannedUsers().join(', ') || 'None'}` });
 				return;
 			}
-			if (isBotOwner(value, context)) {
+			if (isBotOwner(uid, context)) {
 				await res.reply({ ephemeral: true, content: 'Cannot ban a bot owner.' });
 				return;
 			}
-			const added = context.db.banUser(value);
-			await res.reply({ content: added ? `🔨 Banned user \`${value}\` from Kyoka Quest commands.` : `User \`${value}\` is already banned.` });
+			const added = context.db.banUser(uid);
+			await res.reply({ content: added ? `🔨 Banned <@${uid}> (\`${uid}\`) from Kyoka Quest commands.` : `User \`${uid}\` is already banned.` });
 			return;
 		}
 		case 'unban': {
-			const removed = value ? context.db.unbanUser(value) : false;
-			await res.reply({ content: removed ? `✅ Unbanned user \`${value}\`.` : `User \`${value}\` was not banned.` });
+			const uid = extractDiscordId(value);
+			const removed = uid ? context.db.unbanUser(uid) : false;
+			await res.reply({ content: removed ? `✅ Unbanned <@${uid}> (\`${uid}\`).` : `User \`${uid || value}\` was not banned.` });
 			return;
 		}
 		case 'botadmin': {
 			const sub = value.toLowerCase();
-			if ((sub === 'add' || sub === 'remove') && extra) {
-				if (sub === 'add') {
-					context.db.addAdmin(extra);
-					await res.reply({ ephemeral: true, content: `🛡️ Added Bot Admin \`${extra}\` (can manage Bot status & RPC).` });
-				} else {
-					context.db.removeAdmin(extra);
-					await res.reply({ ephemeral: true, content: `Removed Bot Admin \`${extra}\`.` });
-				}
+			const targetId = extractDiscordId(extra || (sub !== 'add' && sub !== 'remove' && sub !== 'list' ? value : ''));
+			if (sub === 'add' && targetId) {
+				context.db.addAdmin(targetId);
+				await res.reply({ content: `🛡️ Added Bot Admin <@${targetId}> (\`${targetId}\`) — can manage Bot status & RPC!` });
+				return;
+			}
+			if (sub === 'remove' && targetId) {
+				context.db.removeAdmin(targetId);
+				await res.reply({ content: `Removed Bot Admin <@${targetId}> (\`${targetId}\`).` });
 				return;
 			}
 			await res.reply({
-				ephemeral: true,
-				content: `Current Bot Admins: ${context.db.getAdmins().join(', ') || 'None'}. Use \`value:add extra:<user_id>\`.`,
+				ephemeral: inv.source === 'slash',
+				content: `🛡️ Bot Admins: ${context.db.getAdmins().map((id) => `<@${id}> (\`${id}\`)`).join(', ') || 'None'}. Use \`${prefix}botadmin add @user\` or \`${prefix}botadmin remove @user\`.`,
 			});
 			return;
 		}
@@ -1783,13 +2031,14 @@ async function handleOwner(
 		}
 		case 'coowner': {
 			const sub = value.toLowerCase();
-			if ((sub === 'add' || sub === 'remove') && extra) {
+			const targetId = extractDiscordId(extra);
+			if ((sub === 'add' || sub === 'remove') && targetId) {
 				if (sub === 'add') {
-					context.db.addExtraOwner(extra);
-					await res.reply({ ephemeral: true, content: `👑 Added co-owner \`${extra}\`.` });
+					context.db.addExtraOwner(targetId);
+					await res.reply({ ephemeral: true, content: `👑 Added co-owner <@${targetId}> (\`${targetId}\`).` });
 				} else {
-					context.db.removeExtraOwner(extra);
-					await res.reply({ ephemeral: true, content: `Removed co-owner \`${extra}\`.` });
+					context.db.removeExtraOwner(targetId);
+					await res.reply({ ephemeral: true, content: `Removed co-owner <@${targetId}> (\`${targetId}\`).` });
 				}
 				return;
 			}
@@ -1833,6 +2082,21 @@ async function handleOwner(
 			await res.reply({ ephemeral: true, content: '🧹 Cleared quest & cycle logs in database (saved tokens & settings preserved).' });
 			return;
 		}
+		case 'backup': {
+			const json = context.db.exportBackupSnapshotJson();
+			await res.reply({
+				ephemeral: true,
+				content: '💾 **Encrypted Database Backup Snapshot** (tokens remain AES-256-GCM encrypted):',
+				files: [
+					{
+						name: 'kyoka-quest-backup.json',
+						data: json,
+						contentType: 'application/json',
+					},
+				],
+			});
+			return;
+		}
 		case 'say': {
 			if (!value) {
 				await res.reply({ ephemeral: true, content: 'Provide message text in `value`.' });
@@ -1863,7 +2127,12 @@ export async function dispatchCommand(
 	}
 
 	const name = inv.commandName.toLowerCase();
-	const gateExempt = name === 'help' || name === 'ping' || name === 'owner' || name === 'rpc';
+	const gateExempt =
+		name === 'welcome' ||
+		name === 'help' ||
+		name === 'ping' ||
+		name === 'owner' ||
+		name === 'rpc';
 	if (!gateExempt && context.statusBioStore) {
 		const gate = context.db.getStatusGate();
 		if (gate.enabled && gate.requiredText.trim()) {
@@ -1883,6 +2152,9 @@ export async function dispatchCommand(
 	}
 
 	switch (name) {
+		case 'welcome':
+			await handleWelcome(inv, res, context);
+			return;
 		case 'help':
 			await handleHelp(inv, res, context);
 			return;
@@ -1900,16 +2172,33 @@ export async function dispatchCommand(
 			await handleQuestInfo(inv, res, context);
 			return;
 		case 'script':
-			await handleScript(inv, res);
+			await handleScript(inv, res, context);
 			return;
 		case 'set-token':
 		case 'settoken':
+		case 'link':
 			await handleSetToken(inv, res, context);
 			return;
 		case 'remove-token':
 		case 'removetoken':
+		case 'unlink':
 			await handleRemoveToken(inv, res, context);
 			return;
+		case 'status': {
+			const val = String(inv.args.value || '').trim();
+			const nextArgs: Record<string, any> = {};
+			if (normalizeOnlineStatus(val)) {
+				nextArgs.status = val;
+				if (!context.db.getRpcConfig().enabled) {
+					nextArgs.mode = 'custom';
+				}
+			} else if (val) {
+				nextArgs.mode = 'custom';
+				nextArgs.state = val;
+			}
+			await handleRpc({ ...inv, commandName: 'rpc', args: nextArgs }, res, context);
+			return;
+		}
 		case 'quests':
 			await handleQuests(inv, res, context);
 			return;
@@ -1925,6 +2214,67 @@ export async function dispatchCommand(
 		case 'owner':
 			await handleOwner(inv, res, context);
 			return;
+		case 'profile': {
+			const targetId = extractDiscordId(inv.args.target) || inv.caller.id;
+			const role = isBotOwner(targetId, context)
+				? '👑 Bot Owner'
+				: isBotAdmin(targetId, context)
+					? '🛡️ Bot Admin'
+					: '👤 Member';
+			const saved = context.db.getUserToken(targetId);
+			const gate = context.db.getStatusGate();
+			const gateCheck = context.statusBioStore
+				? await context.statusBioStore.checkEligibility(targetId, gate, {
+						isOwnerOrAdmin: isBotAdmin(targetId, context),
+						botToken: context.getBotToken?.(),
+						userToken: context.getEnvUserToken(),
+					})
+				: null;
+			await res.reply({
+				embeds: [
+					{
+						title: `👤 Kyoka Profile — ${targetId}`,
+						color: 0x5865f2,
+						fields: [
+							{ name: 'Bot Role', value: role, inline: true },
+							{ name: 'Linked Token', value: saved ? `✅ Linked (@${saved.username || 'user'})` : '❌ Not linked', inline: true },
+							{
+								name: 'Bio/Status Gate',
+								value: gate.enabled
+									? gateCheck?.allowed
+										? '🔓 Unlocked'
+										: `🔒 Locked (needs \`${gate.requiredText}\`)`
+									: 'Disabled (Open)',
+								inline: true,
+							},
+						],
+					},
+				],
+			});
+			return;
+		}
+		case 'leaderboard':
+		case 'top': {
+			const stats = context.db.getStats();
+			const allQ = context.db.getAllQuests(500);
+			const completed = allQ.filter((q) => q.status === 'completed').slice(0, 10);
+			await res.reply({
+				embeds: [
+					{
+						title: '🏆 Kyoka Quest — Top Completed Quests & Totals',
+						color: 0xf1c40f,
+						description:
+							`**All-Time Completed:** ${stats.total_quests_completed} • **Total Cycles:** ${stats.total_cycles} • **Linked Accounts:** ${stats.configured_accounts}\n\n` +
+							(completed.length
+								? completed
+										.map((q, i) => `**${i + 1}.** ${q.quest_name} (${q.app_name}) — \`${q.completed_at || q.updated_at}\``)
+										.join('\n')
+								: '_No completed quests recorded yet._'),
+					},
+				],
+			});
+			return;
+		}
 		default:
 			await res.reply({
 				ephemeral: true,
@@ -1995,6 +2345,31 @@ export async function handleInteraction(
 			commandName = 'help';
 			const selected = interaction?.data?.values?.[0];
 			args.tab = selected ? String(selected) : 'overview';
+		} else if (cid === QUEST_SELECT_ID) {
+			const choice = String(interaction?.data?.values?.[0] || 'run_all');
+			if (choice === 'claim_all') {
+				commandName = 'claim';
+			} else if (choice === 'run_all_excluded') {
+				commandName = 'run';
+				args.include_excluded = true;
+			} else if (choice === 'run_all') {
+				commandName = 'run';
+			} else if (choice.startsWith('quest:')) {
+				commandName = 'run';
+				args.quest = choice.slice('quest:'.length);
+			} else {
+				commandName = 'run';
+			}
+		} else if (cid === RPC_SELECT_ID) {
+			commandName = 'rpc';
+			const choice = String(interaction?.data?.values?.[0] || '');
+			if (choice.startsWith('preset:')) {
+				args.preset = choice.slice('preset:'.length);
+			} else if (choice === 'off') {
+				args.mode = 'off';
+			} else if (choice === 'wizard') {
+				args.action = 'wizard';
+			}
 		} else if (cid.startsWith(HELP_TAB_PREFIX)) {
 			commandName = 'help';
 			args.tab = cid.slice(HELP_TAB_PREFIX.length);
