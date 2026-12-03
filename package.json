@@ -1,0 +1,36 @@
+{
+  "name": "kyoka-quest",
+  "version": "1.1.0",
+  "description": "Kyoka Quest — 24/7 Discord Quest Automation with Render Keep-Alive & Persistent Database",
+  "main": "bot.ts",
+  "scripts": {
+    "start": "tsx --env-file-if-exists=.env bot.ts",
+    "dev": "tsx --env-file-if-exists=.env --inspect-brk bot.ts",
+    "once": "tsx --env-file-if-exists=.env bot.ts --once",
+    "github": "tsx bot.ts --once",
+    "test": "tsx --test tests/kyoka-quest.test.ts"
+  },
+  "keywords": [
+    "kyoka-quest",
+    "discord-quests",
+    "render"
+  ],
+  "author": "ruthupavangoud2009-cmd",
+  "license": "GPL-3.0-only",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "discord-api-types": "^0.38.42",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "@discordjs/core": "2.4.0",
+    "@discordjs/rest": "2.6.0",
+    "@discordjs/ws": "2.0.4",
+    "undici": "^6.24.1"
+  }
+}
