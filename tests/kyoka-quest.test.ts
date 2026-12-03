@@ -566,13 +566,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			data: { name, options },
 		});
 
-		// Modular /help hub: Creator, Bot Ping, Stored Tokens, and all modules
+		// Modular /help hub: Creator, Bot Ping, and all modules (no Stored Tokens)
 		await handleInteraction(mockClient, makeIx('help'), context);
 		const helpReply = replies.at(-1);
 		assert.ok(helpReply.payload.embeds[0].title.includes('Kyoka Quest — Hub'));
 		assert.ok(helpReply.payload.embeds[0].description.includes('1505515188991033409'));
 		assert.ok(helpReply.payload.embeds[0].description.includes('Ping:'));
-		assert.ok(helpReply.payload.embeds[0].description.includes('Stored Tokens:'));
+		assert.ok(!helpReply.payload.embeds[0].description.includes('Stored Tokens:'));
 		assert.equal(helpReply.payload.components[0].components[0].custom_id, HELP_SELECT_ID);
 
 		// /buy Store Panel + Free 1-by-1 vs Premium ($0.50/wk • $0.80/mo) + 1-time key redeem + /deposit + /balance + /transfer

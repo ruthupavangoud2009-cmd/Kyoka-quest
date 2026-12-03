@@ -451,7 +451,7 @@ export function buildModuleHelpEmbed(params: {
 			title: `⚡ Kyoka Quest — Hub (${COMMAND_DOCS.length} Commands)`,
 			color: mod.color,
 			description:
-				`┏ **Creator:** <@1505515188991033409> • **Ping:** ${params.pingMs ?? 1}ms • **Stored Tokens:** ${params.configuredAccounts}\n` +
+				`┏ **Creator:** <@1505515188991033409> • **Ping:** ${params.pingMs ?? 1}ms\n` +
 				`┣ **Dual Input:** Slash (\`/\`) **&** Prefix (\`${params.prefix}\` or \`@mention\`) • **Active Quests:** ${activeRunning}\n` +
 				`┗ **RPC:** ${describeRpcConfig(params.rpcConfig)}`,
 			fields: [
