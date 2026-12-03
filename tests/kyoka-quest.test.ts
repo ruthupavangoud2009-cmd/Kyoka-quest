@@ -38,7 +38,9 @@ import {
 	buildPresetRpcConfig,
 	buildPresencePayload,
 	generateDesktopRpcScript,
+	resolveExternalRpcAssets,
 } from '../src/rpc.ts';
+import { applyGatewayVoiceState } from '../src/voice.ts';
 import { UserStatusBioStore } from '../src/bioGate.ts';
 
 test('KyokaDatabase persists state, quests, and cycles across restarts', async () => {
@@ -139,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (17)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (18)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 17);
-		assert.equal(commandsJson.commands.length, 17);
+		assert.equal(commandsJson.total, 18);
+		assert.equal(commandsJson.commands.length, 18);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -381,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 17);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 18);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -407,6 +409,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		const messagesCreated: any[] = [];
 		const messagesDeleted: any[] = [];
 		const appliedRpcs: any[] = [];
+		const appliedVcs: any[] = [];
 
 		const mockClient: any = {
 			api: {
@@ -456,13 +459,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 17);
+		assert.equal(syncedGlobal.length, 18);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 17);
+		assert.equal(syncedGuild.length, 18);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -532,6 +535,9 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			isRunActive: () => false,
 			applyRpc: async (cfg, userId) => {
 				appliedRpcs.push({ ...cfg, userId });
+			},
+			applyVc: async (cfg, userId) => {
+				appliedVcs.push({ ...cfg, userId });
 			},
 		};
 
@@ -743,6 +749,58 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			'app-123',
 		);
 		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('Kyoka Quest — Hub'));
+
+		// Voice Channel Join + Live Stream (prefix & slash) + persistence
+		await handleInteraction(
+			mockClient,
+			makeIx('link', [{ name: 'token', value: 'token-vc-user' }], 'u-caller'),
+			context,
+		);
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.equal(appliedVcs.at(-1).enabled, true);
+		assert.equal(appliedVcs.at(-1).guildId, '111111111111111111');
+		assert.equal(appliedVcs.at(-1).channelId, '222222222222222222');
+		assert.equal(appliedVcs.at(-1).stream, true);
+		assert.equal(appliedVcs.at(-1).selfMute, true);
+		assert.equal(db.getUserVcConfig('u-caller')?.stream, true);
+
+		const sentVoiceOps: any[] = [];
+		await applyGatewayVoiceState(
+			{ send: async (_s: number, p: any) => { sentVoiceOps.push(p); } },
+			db.getUserVcConfig('u-caller')!,
+		);
+		assert.equal(sentVoiceOps[0].op, 4);
+		assert.equal(sentVoiceOps[1].op, 18);
+		assert.equal(sentVoiceOps[1].d.type, 'guild');
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm5', channel_id: 'ch1', guild_id: 'g1', content: '!leavevc', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.equal(appliedVcs.at(-1).enabled, false);
+
+		// External asset proxy resolves real mp:external/... logo paths & twitch fallback
+		const gtaCfg = buildPresetRpcConfig('gta6_troll', { target: 'user' })!;
+		const resolvedGta = await resolveExternalRpcAssets(
+			gtaCfg,
+			'mock-user-token',
+			(async () => ({
+				ok: true,
+				json: async () => [{ url: gtaCfg.largeImageUrl, external_asset_path: 'external/abc123/gta6.png' }],
+			})) as any,
+		);
+		assert.equal(resolvedGta.largeImageKey, 'mp:external/abc123/gta6.png');
+
+		const twitchCfg = buildPresetRpcConfig('twitch', { target: 'user' })!;
+		const resolvedTwitch = await resolveExternalRpcAssets(twitchCfg);
+		assert.equal(resolvedTwitch.largeImageKey, 'twitch:discord');
 	} finally {
 		db.close();
 		fs.rmSync(tmpDir, { recursive: true, force: true });

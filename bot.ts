@@ -26,6 +26,7 @@ import {
 } from './src/questRunner';
 import { type RpcConfig, applyGatewayPresence } from './src/rpc';
 import { startKyokaServer, type ServerRuntimeStatus } from './src/server';
+import { type VcConfig, applyGatewayVoiceState } from './src/voice';
 
 const BOT_NAME = 'Kyoka Quest';
 
@@ -205,13 +206,73 @@ async function main() {
 		}
 	};
 
+	const ensureUserGatewayClient = async (
+		key: string,
+		userToken: string,
+	): Promise<ClientQuest> => {
+		let userClient = userRpcClients.get(key);
+		if (userClient) return userClient;
+
+		const rpcAcc = await detectDiscordAccount(userToken);
+		if (rpcAcc.mode !== 'user') {
+			throw new Error('Linked account token is not a Discord User session.');
+		}
+		userClient = new ClientQuest(userToken, {
+			mode: 'user',
+			authorizedPrivilegedIntents: 0,
+			requestedIntents: 0,
+		});
+		await new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new Error('Timed out connecting User Gateway client.')),
+				45_000,
+			);
+			userClient!.once(GatewayDispatchEvents.Ready, () => {
+				clearTimeout(timer);
+				resolve();
+			});
+			userClient!.connect().catch((err) => {
+				clearTimeout(timer);
+				reject(err);
+			});
+		});
+
+		const reapplyUserState = () => {
+			if (!userClient) return;
+			const latestRpc = db.getUserRpcConfig(key);
+			if (latestRpc && latestRpc.enabled && latestRpc.mode !== 'off') {
+				void applyGatewayPresence(
+					userClient.websocketManager,
+					latestRpc,
+					fetch,
+					userToken,
+				).catch(() => {});
+			}
+			const latestVc = db.getUserVcConfig(key);
+			if (latestVc && latestVc.enabled && latestVc.guildId && latestVc.channelId) {
+				void applyGatewayVoiceState(userClient.websocketManager, latestVc).catch(
+					() => {},
+				);
+			}
+		};
+		userClient.on(GatewayDispatchEvents.Ready, reapplyUserState);
+		userClient.on(GatewayDispatchEvents.Resumed, reapplyUserState);
+		userRpcClients.set(key, userClient);
+		return userClient;
+	};
+
 	const applyRpc = async (cfg: RpcConfig, userId?: string): Promise<void> => {
 		if (!activeClient) return;
 
 		if (activeClient.accountMode === 'bot' && cfg.target === 'user') {
 			const key = userId || 'env_user';
 			if (!cfg.enabled || cfg.mode === 'off') {
-				await destroyUserRpcClient(key);
+				const vcActive = db.getUserVcConfig(key)?.enabled;
+				if (vcActive && userRpcClients.has(key)) {
+					await applyGatewayPresence(userRpcClients.get(key)!.websocketManager, cfg);
+				} else {
+					await destroyUserRpcClient(key);
+				}
 				return;
 			}
 			const saved = userId ? db.getUserToken(userId)?.token : undefined;
@@ -221,47 +282,37 @@ async function main() {
 					'Link your Discord User token with /link (or *link in DM) first to run User RPC.',
 				);
 			}
-			let userClient = userRpcClients.get(key);
-			if (!userClient) {
-				const rpcAcc = await detectDiscordAccount(userToken);
-				if (rpcAcc.mode !== 'user') {
-					throw new Error('RPC user target token is not a user session.');
-				}
-				userClient = new ClientQuest(userToken, {
-					mode: 'user',
-					authorizedPrivilegedIntents: 0,
-					requestedIntents: 0,
-				});
-				await new Promise<void>((resolve, reject) => {
-					const timer = setTimeout(
-						() => reject(new Error('Timed out connecting User RPC client.')),
-						45_000,
-					);
-					userClient!.once(GatewayDispatchEvents.Ready, () => {
-						clearTimeout(timer);
-						resolve();
-					});
-					userClient!.connect().catch((err) => {
-						clearTimeout(timer);
-						reject(err);
-					});
-				});
-				const reapplyUserRpc = () => {
-					const latestCfg = db.getUserRpcConfig(key);
-					if (latestCfg && userClient) {
-						void applyGatewayPresence(userClient.websocketManager, latestCfg).catch(() => {});
-					}
-				};
-				userClient.on(GatewayDispatchEvents.Ready, reapplyUserRpc);
-				userClient.on(GatewayDispatchEvents.Resumed, reapplyUserRpc);
-				userRpcClients.set(key, userClient);
-			}
-			await applyGatewayPresence(userClient.websocketManager, cfg);
+			const userClient = await ensureUserGatewayClient(key, userToken);
+			await applyGatewayPresence(userClient.websocketManager, cfg, fetch, userToken);
 			return;
 		}
 
 		runtime.rpcConfig = cfg;
 		await applyGatewayPresence(activeClient.websocketManager, cfg);
+	};
+
+	const applyVc = async (cfg: VcConfig, userId?: string): Promise<void> => {
+		const key = userId || 'env_user';
+		const saved = userId ? db.getUserToken(userId)?.token : undefined;
+		const userToken = saved || getEnvUserToken();
+		if (!userToken) {
+			throw new Error(
+				'Link your Discord User token with /link (or *link in DM) first to join a Voice Channel.',
+			);
+		}
+		if (!cfg.enabled || !cfg.channelId) {
+			const existing = userRpcClients.get(key);
+			if (existing) {
+				await applyGatewayVoiceState(existing.websocketManager, cfg);
+				const rpcCfg = db.getUserRpcConfig(key);
+				if (!rpcCfg || !rpcCfg.enabled || rpcCfg.mode === 'off') {
+					await destroyUserRpcClient(key);
+				}
+			}
+			return;
+		}
+		const userClient = await ensureUserGatewayClient(key, userToken);
+		await applyGatewayVoiceState(userClient.websocketManager, cfg);
 	};
 
 	const connectAndAwaitReady = async (token: string): Promise<ClientQuest> => {
@@ -307,6 +358,7 @@ async function main() {
 			claimQuests: claimQuestsForUserToken,
 			isRunActive: isUserRunActive,
 			applyRpc,
+			applyVc,
 			statusBioStore,
 			getBotToken: () => (account.mode === 'bot' ? token : ''),
 			syncCommands:
@@ -515,6 +567,14 @@ async function main() {
 					void applyRpc(item.config, item.discordUserId).catch((err) => {
 						console.warn(
 							`[${BOT_NAME}] Could not restore RPC for user ${item.discordUserId}:`,
+							err?.message || err,
+						);
+					});
+				}
+				for (const item of db.listUserVcConfigs()) {
+					void applyVc(item.config, item.discordUserId).catch((err) => {
+						console.warn(
+							`[${BOT_NAME}] Could not restore VC for user ${item.discordUserId}:`,
 							err?.message || err,
 						);
 					});

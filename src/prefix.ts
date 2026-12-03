@@ -170,6 +170,7 @@ function buildArgsForCommand(
 		case 'rpc':
 		case 'status': {
 			if (command === 'status') {
+				args.target = 'bot';
 				if (positional[0]) {
 					if (normalizeOnlineStatus(positional[0])) {
 						args.status = positional[0];
@@ -208,6 +209,46 @@ function buildArgsForCommand(
 				}
 			}
 			return { commandName: 'rpc', args };
+		}
+		case 'vc':
+		case 'joinvc':
+		case 'leavevc':
+		case 'streamvc': {
+			if (command === 'leavevc') {
+				args.action = 'leave';
+				return { commandName: 'vc', args };
+			}
+			if (command === 'streamvc') {
+				args.action = 'stream';
+				args.stream = true;
+			}
+			const first = positional[0]?.toLowerCase();
+			if (first === 'leave' || first === 'off' || first === 'disconnect' || first === 'stop') {
+				args.action = 'leave';
+				return { commandName: 'vc', args };
+			}
+			if (first === 'status' || first === 'info') {
+				args.action = 'status';
+				return { commandName: 'vc', args };
+			}
+			if (first === 'stream') {
+				args.action = 'stream';
+				args.stream = positional[1] ? positional[1].toLowerCase() !== 'off' : true;
+				return { commandName: 'vc', args };
+			}
+			const ids = positional.filter((p) => /^\d{16,22}$/.test(p));
+			if (ids.length >= 2) {
+				args.guild_id = ids[0];
+				args.channel_id = ids[1];
+			} else if (ids.length === 1) {
+				args.channel_id = ids[0];
+			}
+			const flags = positional.map((p) => p.toLowerCase());
+			if (flags.includes('stream') || flags.includes('live')) args.stream = true;
+			if (flags.includes('mute')) args.mute = true;
+			if (flags.includes('deaf') || flags.includes('deafen')) args.deaf = true;
+			if (flags.includes('video') || flags.includes('cam')) args.video = true;
+			return { commandName: 'vc', args };
 		}
 		case 'owner':
 		case 'admin':

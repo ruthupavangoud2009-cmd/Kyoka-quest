@@ -6,6 +6,7 @@ import {
 	type StatusGateConfig,
 } from './bioGate';
 import { defaultRpcConfig, type RpcConfig } from './rpc';
+import { defaultVcConfig, type VcConfig } from './voice';
 
 export interface QuestRecord {
 	quest_id: string;
@@ -1015,6 +1016,37 @@ export class KyokaDatabase {
 		for (const u of this.listUserConfigs()) {
 			const cfg = this.getUserRpcConfig(u.discord_user_id);
 			if (cfg && cfg.enabled && cfg.mode !== 'off') {
+				out.push({ discordUserId: u.discord_user_id, config: cfg });
+			}
+		}
+		return out;
+	}
+
+	getUserVcConfig(discordUserId: string): VcConfig | null {
+		const raw = this.getSetting(`user_vc:${discordUserId}`);
+		if (!raw) return null;
+		try {
+			return { ...defaultVcConfig(), ...JSON.parse(raw) };
+		} catch {
+			return null;
+		}
+	}
+
+	setUserVcConfig(discordUserId: string, config: VcConfig): void {
+		this.setSetting(
+			`user_vc:${discordUserId}`,
+			JSON.stringify({
+				...config,
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+	}
+
+	listUserVcConfigs(): { discordUserId: string; config: VcConfig }[] {
+		const out: { discordUserId: string; config: VcConfig }[] = [];
+		for (const u of this.listUserConfigs()) {
+			const cfg = this.getUserVcConfig(u.discord_user_id);
+			if (cfg && cfg.enabled && cfg.guildId && cfg.channelId) {
 				out.push({ discordUserId: u.discord_user_id, config: cfg });
 			}
 		}

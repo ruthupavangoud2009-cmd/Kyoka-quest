@@ -27,8 +27,10 @@ export interface RpcConfig {
 	url?: string;
 	largeImageKey?: string;
 	largeImageText?: string;
+	largeImageUrl?: string;
 	smallImageKey?: string;
 	smallImageText?: string;
+	smallImageUrl?: string;
 	party?: { id: string; size: [number, number] };
 	startTimestamp?: number | null;
 	endTimestamp?: number | null;
@@ -80,12 +82,15 @@ export const RPC_PRESETS: Record<
 			name: 'Grand Theft Auto VI',
 			details: 'Freemode • Vice City / Leonida',
 			state: 'In Online Session',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Grand_Theft_Auto_VI_logo.png/512px-Grand_Theft_Auto_VI_logo.png',
+			largeImageText: 'Grand Theft Auto VI',
 			party: { id: 'gta6-session-1', size: [4, 32] },
 		},
 	},
 	gta6_troll: {
 		label: 'GTA6 Troll',
-		description: 'Playing Grand Theft Auto VI — Multiplayer Beta w/ gamelogo',
+		description: 'Playing Grand Theft Auto VI — Multiplayer Beta w/ game logo',
 		config: {
 			mode: 'game',
 			applicationId: '1540711673889824928',
@@ -93,7 +98,9 @@ export const RPC_PRESETS: Record<
 			details: 'Multiplayer Mode',
 			state: 'In Online Lobby',
 			largeImageKey: 'gamelogo',
-			largeImageText: 'v0.861 Beta',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Grand_Theft_Auto_VI_logo.png/512px-Grand_Theft_Auto_VI_logo.png',
+			largeImageText: 'Grand Theft Auto VI • v0.861 Beta',
 			party: { id: 'gta6-beta-1', size: [8, 32] },
 			buttons: [
 				{ label: 'Get GTA VI', url: 'https://aka.ms/confidential' },
@@ -110,6 +117,9 @@ export const RPC_PRESETS: Record<
 			name: 'Minecraft',
 			details: 'Playing Survival SMP',
 			state: 'In the Overworld',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/en/5/51/Minecraft_cover.png',
+			largeImageText: 'Minecraft: Java Edition',
 			party: { id: 'mc-smp-1', size: [3, 20] },
 		},
 	},
@@ -118,9 +128,13 @@ export const RPC_PRESETS: Record<
 		description: 'Playing VALORANT — Competitive • Ascent (2 of 5)',
 		config: {
 			mode: 'game',
+			applicationId: '700136079562375258',
 			name: 'VALORANT',
 			details: 'Competitive • Ascent',
 			state: 'In a Party',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/f/fc/Valorant_logo_-_pink_color_version.svg/512px-Valorant_logo_-_pink_color_version.svg.png',
+			largeImageText: 'VALORANT',
 			party: { id: 'val-party-1', size: [2, 5] },
 		},
 	},
@@ -133,6 +147,9 @@ export const RPC_PRESETS: Record<
 			name: 'Dota 2',
 			details: 'Ranked All Pick',
 			state: 'In a Match',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Dota_2_Logo.png/512px-Dota_2_Logo.png',
+			largeImageText: 'Dota 2',
 			party: { id: 'dota-match-1', size: [5, 10] },
 		},
 	},
@@ -145,6 +162,9 @@ export const RPC_PRESETS: Record<
 			name: 'Terraria',
 			details: 'Master Mode World',
 			state: 'In the game',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/en/1/1a/Terraria_Steam_artwork.jpg',
+			largeImageText: 'Terraria',
 		},
 	},
 	spotify: {
@@ -155,6 +175,9 @@ export const RPC_PRESETS: Record<
 			name: 'Spotify',
 			details: 'Blinding Lights',
 			state: 'The Weeknd',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/8/84/Spotify_icon.svg/512px-Spotify_icon.svg.png',
+			largeImageText: 'After Hours',
 		},
 	},
 	twitch: {
@@ -162,10 +185,14 @@ export const RPC_PRESETS: Record<
 		description: 'Streaming Grand Theft Auto VI live on Twitch',
 		config: {
 			mode: 'twitch',
+			applicationId: '1445160676522856458',
 			name: 'Twitch',
 			details: 'Playing Grand Theft Auto VI',
 			state: 'Live on Twitch',
 			url: 'https://www.twitch.tv/discord',
+			largeImageUrl:
+				'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Twitch_Glitch_Logo_Purple.svg/512px-Twitch_Glitch_Logo_Purple.svg.png',
+			largeImageText: 'Live on Twitch',
 		},
 	},
 };
@@ -275,6 +302,7 @@ export async function resolveDiscordAsset(
 	if (
 		trimmed.startsWith('spotify:') ||
 		trimmed.startsWith('mp:') ||
+		trimmed.startsWith('twitch:') ||
 		/^\d{15,22}$/.test(trimmed)
 	) {
 		return { id: trimmed };
@@ -426,6 +454,100 @@ export async function buildPresencePayload(
 	};
 }
 
+const externalAssetCache = new Map<string, string>();
+const FALLBACK_EXTERNAL_APP_ID = '1445160676522856458';
+
+/**
+ * Uses Discord's `/applications/{appId}/external-assets` endpoint (authenticated with user token)
+ * to convert external `https://...` image URLs into real `mp:external/...` CDN paths so logos appear on profiles.
+ */
+export async function resolveExternalRpcAssets(
+	config: RpcConfig,
+	userToken?: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<RpcConfig> {
+	const next: RpcConfig = { ...config };
+	const largeUrl =
+		next.largeImageUrl ||
+		(next.largeImageKey && /^https?:\/\//i.test(next.largeImageKey)
+			? next.largeImageKey
+			: undefined);
+	const smallUrl =
+		next.smallImageUrl ||
+		(next.smallImageKey && /^https?:\/\//i.test(next.smallImageKey)
+			? next.smallImageKey
+			: undefined);
+
+	const urlsToResolve = [largeUrl, smallUrl].filter(
+		(u): u is string => Boolean(u && /^https?:\/\//i.test(u)),
+	);
+
+	if (userToken && urlsToResolve.length > 0) {
+		const candidateApps = Array.from(
+			new Set([next.applicationId, FALLBACK_EXTERNAL_APP_ID].filter(Boolean)),
+		) as string[];
+
+		for (const appId of candidateApps) {
+			const uncached = urlsToResolve.filter(
+				(u) => !externalAssetCache.has(`${appId}:${u}`),
+			);
+			if (uncached.length > 0) {
+				try {
+					const res = await fetchImpl(
+						`https://discord.com/api/v9/applications/${appId}/external-assets`,
+						{
+							method: 'POST',
+							headers: {
+								Authorization: userToken,
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({ urls: uncached }),
+						},
+					);
+					if (res.ok) {
+						const data = (await res.json()) as {
+							url?: string;
+							external_asset_path?: string;
+						}[];
+						if (Array.isArray(data)) {
+							for (const item of data) {
+								if (item?.url && item?.external_asset_path) {
+									const mpPath = item.external_asset_path.startsWith('mp:')
+										? item.external_asset_path
+										: `mp:${item.external_asset_path}`;
+									externalAssetCache.set(`${appId}:${item.url}`, mpPath);
+								}
+							}
+						}
+					}
+				} catch {
+					// Fall back gracefully
+				}
+			}
+
+			const resolvedLarge = largeUrl ? externalAssetCache.get(`${appId}:${largeUrl}`) : undefined;
+			const resolvedSmall = smallUrl ? externalAssetCache.get(`${appId}:${smallUrl}`) : undefined;
+			if (resolvedLarge) {
+				next.largeImageKey = resolvedLarge;
+				if (!next.applicationId) next.applicationId = appId;
+			}
+			if (resolvedSmall) {
+				next.smallImageKey = resolvedSmall;
+				if (!next.applicationId) next.applicationId = appId;
+			}
+			if (resolvedLarge || resolvedSmall) break;
+		}
+	}
+
+	// If Twitch streaming has no external mp: asset yet, use twitch:<channel> so Discord never renders '?'
+	if (next.mode === 'twitch' && (!next.largeImageKey || /^https?:\/\//i.test(next.largeImageKey))) {
+		const m = String(next.url || '').match(/twitch\.tv\/([a-zA-Z0-9_]+)/i);
+		next.largeImageKey = `twitch:${m ? m[1] : 'discord'}`;
+	}
+
+	return next;
+}
+
 /**
  * Push a live PresenceUpdate (Opcode 3) across shard 0 of a ClientQuest instance.
  */
@@ -433,8 +555,10 @@ export async function applyGatewayPresence(
 	websocketManager: { send: (shardId: number, payload: any) => Promise<void> },
 	config: RpcConfig,
 	fetchImpl: typeof fetch = fetch,
+	userToken?: string,
 ): Promise<DiscordPresenceUpdateData> {
-	const d = await buildPresencePayload(config, fetchImpl);
+	const resolvedCfg = await resolveExternalRpcAssets(config, userToken, fetchImpl);
+	const d = await buildPresencePayload(resolvedCfg, fetchImpl);
 	await websocketManager.send(0, {
 		op: 3,
 		d,

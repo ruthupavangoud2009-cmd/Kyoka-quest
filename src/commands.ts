@@ -40,6 +40,11 @@ import {
 	normalizeRpcMode,
 } from './rpc';
 import type { ServerRuntimeStatus } from './server';
+import {
+	type VcConfig,
+	defaultVcConfig,
+	describeVcConfig,
+} from './voice';
 
 export { COMMAND_DOCS, type CommandCategory, type CommandDocEntry };
 
@@ -226,7 +231,8 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				{ name: 'state', description: 'Second line / Party state', type: OPT_TYPE_STRING, required: false },
 				{ name: 'url', description: 'Twitch/YouTube stream URL (for twitch mode)', type: OPT_TYPE_STRING, required: false },
 				{ name: 'app_id', description: 'Discord Application ID (for Game/Twitch assets)', type: OPT_TYPE_STRING, required: false },
-				{ name: 'large_image', description: 'Large asset key, spotify:..., or URL', type: OPT_TYPE_STRING, required: false },
+				{ name: 'large_image', description: 'Large asset key, spotify:..., or https:// URL', type: OPT_TYPE_STRING, required: false },
+				{ name: 'image_url', description: 'Direct https:// logo URL (auto-proxied to Discord CDN)', type: OPT_TYPE_STRING, required: false },
 				{ name: 'large_text', description: 'Hover text on large image', type: OPT_TYPE_STRING, required: false },
 				{ name: 'small_image', description: 'Small asset key or URL', type: OPT_TYPE_STRING, required: false },
 				{ name: 'small_text', description: 'Hover text on small image', type: OPT_TYPE_STRING, required: false },
@@ -234,12 +240,12 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				{ name: 'button1_url', description: 'Custom button 1 https:// URL', type: OPT_TYPE_STRING, required: false },
 				{
 					name: 'target',
-					description: 'Apply RPC to Bot profile or User RPC session',
+					description: 'Apply RPC to your linked account (default) or Bot profile',
 					type: OPT_TYPE_STRING,
 					required: false,
 					choices: [
-						{ name: 'Bot Profile (default)', value: 'bot' },
-						{ name: 'User Account Session (requires USER_TOKEN)', value: 'user' },
+						{ name: 'User Account Session (default)', value: 'user' },
+						{ name: 'Bot Profile (Owner/Admin only)', value: 'bot' },
 					],
 				},
 				{
@@ -343,6 +349,60 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'vc',
+			description: 'Keep your linked Discord account in a Voice Channel (with Live Stream badge!)',
+			options: [
+				{
+					name: 'channel_id',
+					description: 'Voice Channel ID to join (defaults to leaving if action=leave)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'guild_id',
+					description: 'Server ID (auto-detected if used inside that server)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'stream',
+					description: 'Start Go Live / Stream in the Voice Channel (true/false)',
+					type: OPT_TYPE_BOOLEAN,
+					required: false,
+				},
+				{
+					name: 'mute',
+					description: 'Self-mute in Voice Channel',
+					type: OPT_TYPE_BOOLEAN,
+					required: false,
+				},
+				{
+					name: 'deaf',
+					description: 'Self-deafen in Voice Channel',
+					type: OPT_TYPE_BOOLEAN,
+					required: false,
+				},
+				{
+					name: 'video',
+					description: 'Enable camera/video flag in Voice Channel',
+					type: OPT_TYPE_BOOLEAN,
+					required: false,
+				},
+				{
+					name: 'action',
+					description: 'Voice action (join, stream, leave, status)',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'Join VC', value: 'join' },
+						{ name: 'Toggle Live Stream', value: 'stream' },
+						{ name: 'Leave VC', value: 'leave' },
+						{ name: 'Status', value: 'status' },
+					],
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -375,6 +435,7 @@ export interface CommandRuntimeContext {
 	) => Promise<QuestClaimOutcome>;
 	isRunActive: (userId: string) => boolean;
 	applyRpc: (config: RpcConfig, userId?: string) => Promise<void>;
+	applyVc?: (config: VcConfig, userId?: string) => Promise<void>;
 	statusBioStore?: UserStatusBioStore;
 	getBotToken?: () => string;
 	syncCommands?: () => Promise<string[]>;
@@ -1734,7 +1795,16 @@ async function handleRpc(
 			next.applicationId = String(inv.args.app_id).trim() || undefined;
 		}
 		if (inv.args.large_image !== undefined) {
-			next.largeImageKey = String(inv.args.large_image).trim() || undefined;
+			const imgVal = String(inv.args.large_image).trim() || undefined;
+			next.largeImageKey = imgVal;
+			if (imgVal && /^https?:\/\//i.test(imgVal)) {
+				next.largeImageUrl = imgVal;
+			}
+		}
+		if (inv.args.image_url !== undefined) {
+			const imgUrl = String(inv.args.image_url).trim() || undefined;
+			next.largeImageUrl = imgUrl;
+			if (imgUrl && !next.largeImageKey) next.largeImageKey = imgUrl;
 		}
 		if (inv.args.large_text !== undefined) {
 			next.largeImageText = String(inv.args.large_text).trim() || undefined;
@@ -1790,6 +1860,166 @@ async function handleRpc(
 				: '✅ Live Rich Presence updated on **the Bot profile**!',
 		),
 	);
+}
+
+const VC_BTN_PREFIX = 'kyoka_vc:';
+
+function buildVcStudioPayload(
+	cfg: VcConfig,
+	prefix: string,
+	banner?: string,
+): ReplyPayload {
+	const statusText = cfg.enabled && cfg.channelId
+		? (cfg.stream ? '🔴 Live Streaming in Voice Channel' : '🔊 Connected to Voice Channel')
+		: '⚫ Disconnected from Voice Channel';
+
+	return {
+		...(banner ? { content: banner } : {}),
+		embeds: [
+			{
+				title: '🎙️ Kyoka Voice & Live Stream Studio',
+				color: cfg.enabled ? (cfg.stream ? 0x9b59b6 : 0x57f287) : 0x95a5a6,
+				description: `${statusText}\n${describeVcConfig(cfg)}`,
+				fields: [
+					{ name: '🏠 Server ID', value: cfg.guildId ? `\`${cfg.guildId}\`` : '—', inline: true },
+					{ name: '🔊 Channel', value: cfg.channelId ? `<#${cfg.channelId}>` : '—', inline: true },
+					{ name: '🔴 Live Stream', value: cfg.stream ? 'ON (`op: 18`)' : 'OFF', inline: true },
+					{ name: '🔇 Self Mute', value: cfg.selfMute ? 'Muted' : 'Unmuted', inline: true },
+					{ name: '🎧 Self Deafen', value: cfg.selfDeaf ? 'Deafened' : 'Undeafened', inline: true },
+					{ name: '📷 Camera', value: cfg.selfVideo ? 'ON' : 'OFF', inline: true },
+				],
+				footer: {
+					text: `Use /vc or ${prefix}vc <channel_id> [stream] | Auto-restores 24/7 across restarts`,
+				},
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{
+						type: 2,
+						style: cfg.stream ? 4 : 3,
+						label: cfg.stream ? 'Stop Stream' : 'Go Live (Stream)',
+						custom_id: `${VC_BTN_PREFIX}stream`,
+					},
+					{
+						type: 2,
+						style: cfg.selfMute ? 1 : 2,
+						label: cfg.selfMute ? 'Unmute' : 'Mute',
+						custom_id: `${VC_BTN_PREFIX}mute`,
+					},
+					{
+						type: 2,
+						style: cfg.selfDeaf ? 1 : 2,
+						label: cfg.selfDeaf ? 'Undeafen' : 'Deafen',
+						custom_id: `${VC_BTN_PREFIX}deaf`,
+					},
+					{
+						type: 2,
+						style: 4,
+						label: 'Leave VC',
+						custom_id: `${VC_BTN_PREFIX}leave`,
+					},
+				],
+			},
+		],
+	};
+}
+
+async function handleVc(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
+	if (!tokenInfo) {
+		await res.reply({
+			ephemeral: true,
+			content: `🔗 Link your Discord User token first using \`/link\` (or DM me \`${prefix}link <token>\`) so your account can join & stream in Voice Channels!`,
+		});
+		return;
+	}
+
+	const current = context.db.getUserVcConfig(inv.caller.id) || defaultVcConfig();
+	const action = String(inv.args.action || '').trim().toLowerCase();
+
+	if (action === 'status' && !inv.args.channel_id && !inv.args.guild_id) {
+		await res.updateOrReply(buildVcStudioPayload(current, prefix));
+		return;
+	}
+
+	const next: VcConfig = {
+		...current,
+		updatedAt: new Date().toISOString(),
+	};
+
+	if (action === 'leave') {
+		next.enabled = false;
+		next.stream = false;
+	} else if (action === 'stream') {
+		if (!next.enabled || !next.guildId || !next.channelId) {
+			await res.reply({
+				ephemeral: true,
+				content: `Join a Voice Channel first using \`/vc channel_id:<id> stream:true\` or \`${prefix}vc <channel_id> stream\`.`,
+			});
+			return;
+		}
+		next.stream = inv.args.stream !== undefined ? Boolean(inv.args.stream) : !next.stream;
+	} else if (action === 'mute' || action === 'deaf' || action === 'video') {
+		if (!next.enabled || !next.guildId || !next.channelId) {
+			await res.reply({
+				ephemeral: true,
+				content: `Join a Voice Channel first using \`/vc channel_id:<id>\` or \`${prefix}vc <channel_id>\`.`,
+			});
+			return;
+		}
+		if (action === 'mute') next.selfMute = !next.selfMute;
+		if (action === 'deaf') next.selfDeaf = !next.selfDeaf;
+		if (action === 'video') next.selfVideo = !next.selfVideo;
+	} else {
+		const guildId = extractDiscordId(inv.args.guild_id) || inv.guildId || next.guildId;
+		const channelId = extractDiscordId(inv.args.channel_id) || next.channelId;
+		if (!guildId || !channelId) {
+			await res.updateOrReply(
+				buildVcStudioPayload(
+					current,
+					prefix,
+					`ℹ️ Usage: \`/vc channel_id:<voice_channel_id> stream:true\` or \`${prefix}vc <channel_id> stream\``,
+				),
+			);
+			return;
+		}
+		next.enabled = true;
+		next.guildId = guildId;
+		next.channelId = channelId;
+		if (inv.args.stream !== undefined) next.stream = Boolean(inv.args.stream);
+		if (inv.args.mute !== undefined) next.selfMute = Boolean(inv.args.mute);
+		if (inv.args.deaf !== undefined) next.selfDeaf = Boolean(inv.args.deaf);
+		if (inv.args.video !== undefined) next.selfVideo = Boolean(inv.args.video);
+	}
+
+	context.db.setUserVcConfig(inv.caller.id, next);
+	if (context.applyVc) {
+		try {
+			await context.applyVc(next, inv.caller.id);
+		} catch (err: any) {
+			await res.reply({
+				ephemeral: true,
+				content: `Saved VC config, but failed to update voice state: ${err?.message || String(err)}`,
+			});
+			return;
+		}
+	}
+
+	const banner = next.enabled
+		? next.stream
+			? `🔴 **<@${inv.caller.id}>** is now **Live Streaming** in <#${next.channelId}>!`
+			: `🔊 **<@${inv.caller.id}>** joined <#${next.channelId}>!`
+		: `🚪 **<@${inv.caller.id}>** disconnected from Voice Channel.`;
+
+	await res.updateOrReply(buildVcStudioPayload(next, prefix, banner));
 }
 
 async function handleOwner(
@@ -2152,7 +2382,8 @@ export async function dispatchCommand(
 		name === 'help' ||
 		name === 'ping' ||
 		name === 'owner' ||
-		name === 'rpc';
+		name === 'rpc' ||
+		name === 'vc';
 	if (!gateExempt && context.statusBioStore) {
 		const gate = context.db.getStatusGate();
 		if (gate.enabled && gate.requiredText.trim()) {
@@ -2230,6 +2461,9 @@ export async function dispatchCommand(
 			return;
 		case 'rpc':
 			await handleRpc(inv, res, context);
+			return;
+		case 'vc':
+			await handleVc(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -2403,6 +2637,9 @@ export async function handleInteraction(
 			} else if (rest === 'wizard' || rest === 'desktop') {
 				args.action = rest;
 			}
+		} else if (cid.startsWith(VC_BTN_PREFIX)) {
+			commandName = 'vc';
+			args.action = cid.slice(VC_BTN_PREFIX.length);
 		} else if (cid.startsWith(MENU_CUSTOM_ID_PREFIX)) {
 			const parts = cid.slice(MENU_CUSTOM_ID_PREFIX.length).split(':');
 			commandName = parts[0] || 'help';

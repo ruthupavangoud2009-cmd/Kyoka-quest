@@ -110,6 +110,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 		ownerOnly: false,
 	},
 	{
+		name: 'vc',
+		category: 'RPC & Presence',
+		usage: '/vc [channel_id] [guild_id] [stream] [mute] [deaf] [video] [action]',
+		prefixUsage: '{prefix}vc <channel_id> [stream|mute|deaf|video|leave]',
+		summary: 'Keep your linked account in a Voice Channel 24/7 (with Live Stream badge)',
+		details:
+			'Connects your linked Discord account to a Voice Channel via Gateway op 4 and optionally starts Go Live (op 18) so your account stays streaming in VC.',
+		ownerOnly: false,
+	},
+	{
 		name: 'link',
 		category: 'Account & Tokens',
 		usage: '/link <token>',
