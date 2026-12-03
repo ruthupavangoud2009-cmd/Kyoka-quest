@@ -624,59 +624,38 @@ async function handleHelp(
 	res: CommandResponder,
 	context: CommandRuntimeContext,
 ): Promise<void> {
-	const prefix = context.db.getPrefix();
-	const rawLookup = String(inv.args.command || inv.args.tab || '')
-		.trim()
-		.toLowerCase()
-		.replace(/^\//, '');
-
-	const isSingleCommandQuery =
-		inv.source !== 'button' &&
-		rawLookup &&
-		COMMAND_DOCS.some((c) => c.name === rawLookup);
-
-	if (isSingleCommandQuery) {
-		const doc = COMMAND_DOCS.find((c) => c.name === rawLookup)!;
-		await res.updateOrReply({
-			embeds: [buildSingleCommandHelpEmbed(doc, prefix)],
-			components: buildModularHelpComponents('overview'),
-		});
-		return;
+	const started = Date.now();
+	if (inv.source === 'slash') {
+		await res.defer(false);
 	}
-
-	const tabKey = normalizeHelpTabKey(rawLookup);
-	const knownTabs = new Set([
-		'overview',
-		'quests',
-		'rpc',
-		'account',
-		'utility',
-		'owner',
-	]);
-
-	if (rawLookup && !knownTabs.has(tabKey)) {
-		await res.reply({
-			ephemeral: true,
-			content: `No help entry found for \`${rawLookup}\`. Try \`/help\` or \`${prefix}help\`.`,
-		});
-		return;
-	}
-
+	const pingMs = Math.max(1, Date.now() - started);
 	const stats = context.db.getStats();
-	await res.updateOrReply({
+	const dbLabel = context.db.pgEnabled
+		? 'PostgreSQL (Persistent)'
+		: `${stats.db_engine.toUpperCase()} (Local)`;
+
+	const payload = {
 		embeds: [
-			buildModuleHelpEmbed({
-				tabKey,
-				prefix,
-				applicationId: context.applicationId,
-				runtime: context.runtime,
-				configuredAccounts: stats.configured_accounts,
-				intervalMinutes: context.db.getCheckIntervalMinutes(),
-				rpcConfig: context.db.getRpcConfig(),
-			}),
+			{
+				title: '⚡ Kyoka Quest — Hub',
+				color: 0x5865f2,
+				fields: [
+					{ name: '👑 Creator', value: '<@1505515188991033409>', inline: true },
+					{ name: '🏓 Bot Ping', value: `${pingMs}ms`, inline: true },
+					{ name: '🔐 Stored Tokens', value: `${stats.configured_accounts}`, inline: true },
+				],
+				footer: {
+					text: `Database: ${dbLabel}`,
+				},
+			},
 		],
-		components: buildModularHelpComponents(tabKey),
-	});
+	};
+
+	if (inv.source === 'slash') {
+		await res.editReply(payload);
+	} else {
+		await res.updateOrReply(payload);
+	}
 }
 
 async function handlePing(
@@ -1577,8 +1556,7 @@ async function handleRpc(
 	}
 
 	const prefix = context.db.getPrefix();
-	const effectiveTarget: 'bot' | 'user' =
-		requestedTarget ?? (callerIsAdmin ? 'bot' : 'user');
+	const effectiveTarget: 'bot' | 'user' = requestedTarget ?? 'user';
 	const savedUserRpc = context.db.getUserRpcConfig(inv.caller.id);
 	const current: RpcConfig =
 		effectiveTarget === 'user'

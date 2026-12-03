@@ -17,6 +17,8 @@ services:
         value: ./data
       - key: TOKEN
         sync: false
+      - key: DATABASE_URL
+        sync: false
       - key: USER_TOKEN
         sync: false
       - key: GUILD_ID

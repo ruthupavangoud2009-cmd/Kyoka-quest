@@ -105,7 +105,9 @@ export class KyokaDatabase {
 	public readonly dbPath: string;
 	public readonly backupJsonPath: string;
 	public engine: 'sqlite' | 'json' = 'sqlite';
+	public pgEnabled = false;
 	private sqliteDb: any = null;
+	private pgPool: any = null;
 	private cloudSyncTimer: NodeJS.Timeout | null = null;
 	private initialized = false;
 	private jsonData: JsonStoreShape = {
@@ -170,6 +172,9 @@ export class KyokaDatabase {
 			this.loadJsonFromDisk();
 		}
 
+		// Connect to PostgreSQL (e.g. Supabase DATABASE_URL) if configured and hydrate local cache
+		await this.initPostgresIfConfigured();
+
 		// Optionally restore snapshot from GitHub Gist if local DB is fresh (helpful on Render ephemeral disks)
 		if (this.getIntSetting('total_cycles', 0) === 0 && this.listUserConfigs().length === 0) {
 			await this.restoreFromCloudIfConfigured();
@@ -185,6 +190,204 @@ export class KyokaDatabase {
 		this.setSetting('last_boot_at', now);
 		this.initialized = true;
 		this.writeJsonSnapshot();
+	}
+
+	private pgExec(sql: string, params: any[] = []): void {
+		if (!this.pgPool) return;
+		void this.pgPool.query(sql, params).catch((err: any) => {
+			console.warn('[Kyoka DB] PostgreSQL write error:', err?.message || err);
+		});
+	}
+
+	private async initPostgresIfConfigured(): Promise<void> {
+		const pgUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+		if (!pgUrl) return;
+		try {
+			const pgMod: any = await import('pg');
+			const PoolCtor = pgMod.Pool || pgMod.default?.Pool;
+			if (!PoolCtor) {
+				console.warn('[Kyoka DB] pg Pool export unavailable; using local storage.');
+				return;
+			}
+			const isLocal =
+				pgUrl.includes('localhost') ||
+				pgUrl.includes('127.0.0.1') ||
+				pgUrl.includes('sslmode=disable');
+			const pool = new PoolCtor({
+				connectionString: pgUrl,
+				ssl: isLocal ? false : { rejectUnauthorized: false },
+				max: 5,
+				connectionTimeoutMillis: 10_000,
+			});
+
+			await pool.query(`
+				CREATE TABLE IF NOT EXISTS bot_state (
+					key TEXT PRIMARY KEY,
+					value TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS quests (
+					quest_id TEXT PRIMARY KEY,
+					quest_name TEXT NOT NULL,
+					app_name TEXT NOT NULL,
+					task_types TEXT NOT NULL,
+					status TEXT NOT NULL,
+					attempts INTEGER NOT NULL DEFAULT 0,
+					enrolled_at TEXT,
+					completed_at TEXT,
+					last_error TEXT,
+					updated_at TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS cycle_logs (
+					id BIGINT PRIMARY KEY,
+					started_at TEXT NOT NULL,
+					finished_at TEXT,
+					quests_found INTEGER NOT NULL DEFAULT 0,
+					quests_completed INTEGER NOT NULL DEFAULT 0,
+					quests_failed INTEGER NOT NULL DEFAULT 0,
+					status TEXT NOT NULL,
+					summary TEXT NOT NULL
+				);
+				CREATE TABLE IF NOT EXISTS user_configs (
+					discord_user_id TEXT PRIMARY KEY,
+					token_enc TEXT NOT NULL,
+					discord_username TEXT,
+					auto_run INTEGER NOT NULL DEFAULT 1,
+					updated_at TEXT NOT NULL
+				);
+			`);
+
+			const [stateRes, questRes, cycleRes, userRes] = await Promise.all([
+				pool.query('SELECT key, value, updated_at FROM bot_state'),
+				pool.query('SELECT * FROM quests'),
+				pool.query('SELECT * FROM cycle_logs ORDER BY id DESC LIMIT 50'),
+				pool.query('SELECT * FROM user_configs'),
+			]);
+
+			// Hydrate Postgres -> local cache before enabling pgPool write-through
+			for (const r of stateRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							'INSERT INTO bot_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+						)
+						.run(r.key, r.value, r.updated_at);
+				} else {
+					this.jsonData.bot_state[r.key] = r.value;
+				}
+			}
+
+			for (const q of questRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO quests (quest_id, quest_name, app_name, task_types, status, attempts, enrolled_at, completed_at, last_error, updated_at)
+							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+							 ON CONFLICT(quest_id) DO UPDATE SET
+								quest_name = excluded.quest_name,
+								app_name = excluded.app_name,
+								task_types = excluded.task_types,
+								status = excluded.status,
+								attempts = excluded.attempts,
+								enrolled_at = COALESCE(excluded.enrolled_at, quests.enrolled_at),
+								completed_at = COALESCE(excluded.completed_at, quests.completed_at),
+								last_error = excluded.last_error,
+								updated_at = excluded.updated_at`,
+						)
+						.run(
+							q.quest_id,
+							q.quest_name,
+							q.app_name,
+							typeof q.task_types === 'string' ? q.task_types : JSON.stringify(q.task_types ?? []),
+							q.status,
+							Number(q.attempts ?? 0),
+							q.enrolled_at ?? null,
+							q.completed_at ?? null,
+							q.last_error ?? null,
+							q.updated_at,
+						);
+				} else {
+					this.jsonData.quests[q.quest_id] = {
+						...q,
+						attempts: Number(q.attempts ?? 0),
+						task_types: safeParseArray(q.task_types),
+					};
+				}
+			}
+
+			for (const c of cycleRes.rows || []) {
+				const cycleId = Number(c.id);
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO cycle_logs (id, started_at, finished_at, quests_found, quests_completed, quests_failed, status, summary)
+							 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+							 ON CONFLICT(id) DO NOTHING`,
+						)
+						.run(
+							cycleId,
+							c.started_at,
+							c.finished_at ?? null,
+							Number(c.quests_found ?? 0),
+							Number(c.quests_completed ?? 0),
+							Number(c.quests_failed ?? 0),
+							c.status,
+							c.summary,
+						);
+				} else if (!this.jsonData.cycle_logs.some((existing) => existing.id === cycleId)) {
+					this.jsonData.cycle_logs.push({
+						id: cycleId,
+						started_at: c.started_at,
+						finished_at: c.finished_at ?? null,
+						quests_found: Number(c.quests_found ?? 0),
+						quests_completed: Number(c.quests_completed ?? 0),
+						quests_failed: Number(c.quests_failed ?? 0),
+						status: c.status,
+						summary: c.summary,
+					});
+				}
+			}
+
+			for (const u of userRes.rows || []) {
+				if (this.engine === 'sqlite' && this.sqliteDb) {
+					this.sqliteDb
+						.prepare(
+							`INSERT INTO user_configs (discord_user_id, token_enc, discord_username, auto_run, updated_at)
+							 VALUES (?, ?, ?, ?, ?)
+							 ON CONFLICT(discord_user_id) DO UPDATE SET
+								token_enc = excluded.token_enc,
+								discord_username = excluded.discord_username,
+								auto_run = excluded.auto_run,
+								updated_at = excluded.updated_at`,
+						)
+						.run(
+							u.discord_user_id,
+							u.token_enc,
+							u.discord_username ?? null,
+							Number(u.auto_run ?? 1),
+							u.updated_at,
+						);
+				} else {
+					this.jsonData.user_configs[u.discord_user_id] = {
+						discord_user_id: u.discord_user_id,
+						token_enc: u.token_enc,
+						discord_username: u.discord_username ?? null,
+						auto_run: Number(u.auto_run ?? 1),
+						updated_at: u.updated_at,
+					};
+				}
+			}
+
+			this.pgPool = pool;
+			this.pgEnabled = true;
+			console.log(
+				`[Kyoka DB] PostgreSQL connected (${userRes.rows?.length ?? 0} linked user(s), ${stateRes.rows?.length ?? 0} state key(s))`,
+			);
+		} catch (err: any) {
+			console.warn(
+				`[Kyoka DB] PostgreSQL unavailable (${err?.message || err}); using local ${this.engine}.`,
+			);
+		}
 	}
 
 	private loadJsonFromDisk(): void {
@@ -284,6 +487,10 @@ export class KyokaDatabase {
 		} else {
 			this.jsonData.bot_state[key] = String(value);
 		}
+		this.pgExec(
+			'INSERT INTO bot_state (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at',
+			[key, String(value), now],
+		);
 		this.writeJsonSnapshot();
 	}
 
@@ -353,6 +560,32 @@ export class KyokaDatabase {
 				updated_at: now,
 			};
 		}
+		this.pgExec(
+			`INSERT INTO quests (quest_id, quest_name, app_name, task_types, status, attempts, enrolled_at, completed_at, last_error, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			 ON CONFLICT (quest_id) DO UPDATE SET
+				quest_name = EXCLUDED.quest_name,
+				app_name = EXCLUDED.app_name,
+				task_types = EXCLUDED.task_types,
+				status = EXCLUDED.status,
+				attempts = EXCLUDED.attempts,
+				enrolled_at = COALESCE(EXCLUDED.enrolled_at, quests.enrolled_at),
+				completed_at = COALESCE(EXCLUDED.completed_at, quests.completed_at),
+				last_error = EXCLUDED.last_error,
+				updated_at = EXCLUDED.updated_at`,
+			[
+				record.quest_id,
+				record.quest_name,
+				record.app_name,
+				JSON.stringify(record.task_types),
+				record.status,
+				attempts,
+				enrolledAt,
+				completedAt,
+				lastError,
+				now,
+			],
+		);
 		this.writeJsonSnapshot();
 	}
 
@@ -383,8 +616,13 @@ export class KyokaDatabase {
 			const res = this.sqliteDb
 				.prepare('INSERT INTO cycle_logs (started_at, status, summary) VALUES (?, ?, ?)')
 				.run(now, 'running', 'Cycle started');
+			const id = Number(res.lastInsertRowid);
+			this.pgExec(
+				'INSERT INTO cycle_logs (id, started_at, status, summary) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
+				[id, now, 'running', 'Cycle started'],
+			);
 			this.writeJsonSnapshot();
-			return Number(res.lastInsertRowid);
+			return id;
 		}
 		const id = (this.jsonData.cycle_logs[0]?.id ?? this.jsonData.cycle_logs.length) + 1;
 		this.jsonData.cycle_logs.unshift({
@@ -398,6 +636,10 @@ export class KyokaDatabase {
 			summary: 'Cycle started',
 		});
 		this.jsonData.cycle_logs = this.jsonData.cycle_logs.slice(0, 50);
+		this.pgExec(
+			'INSERT INTO cycle_logs (id, started_at, status, summary) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING',
+			[id, now, 'running', 'Cycle started'],
+		);
 		this.writeJsonSnapshot();
 		return id;
 	}
@@ -438,6 +680,18 @@ export class KyokaDatabase {
 				entry.summary = data.summary;
 			}
 		}
+		this.pgExec(
+			'UPDATE cycle_logs SET finished_at = $1, quests_found = $2, quests_completed = $3, quests_failed = $4, status = $5, summary = $6 WHERE id = $7',
+			[
+				now,
+				data.quests_found,
+				data.quests_completed,
+				data.quests_failed,
+				data.status,
+				data.summary,
+				cycleId,
+			],
+		);
 		this.incrementSetting('total_cycles', 1);
 		if (data.quests_completed > 0) {
 			this.incrementSetting('total_quests_completed', data.quests_completed);
@@ -488,6 +742,16 @@ export class KyokaDatabase {
 				updated_at: now,
 			};
 		}
+		this.pgExec(
+			`INSERT INTO user_configs (discord_user_id, token_enc, discord_username, auto_run, updated_at)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (discord_user_id) DO UPDATE SET
+				token_enc = EXCLUDED.token_enc,
+				discord_username = EXCLUDED.discord_username,
+				auto_run = EXCLUDED.auto_run,
+				updated_at = EXCLUDED.updated_at`,
+			[discordUserId, tokenEnc, discordUsername, autoInt, now],
+		);
 		this.writeJsonSnapshot();
 	}
 
@@ -523,7 +787,10 @@ export class KyokaDatabase {
 			delete this.jsonData.user_configs[discordUserId];
 			existed = true;
 		}
-		if (existed) this.writeJsonSnapshot();
+		if (existed) {
+			this.pgExec('DELETE FROM user_configs WHERE discord_user_id = $1', [discordUserId]);
+			this.writeJsonSnapshot();
+		}
 		return existed;
 	}
 
@@ -874,6 +1141,8 @@ export class KyokaDatabase {
 			this.jsonData.quests = {};
 			this.jsonData.cycle_logs = [];
 		}
+		this.pgExec('DELETE FROM quests');
+		this.pgExec('DELETE FROM cycle_logs');
 		this.writeJsonSnapshot();
 	}
 
@@ -902,6 +1171,15 @@ export class KyokaDatabase {
 				// ignore close error
 			}
 			this.sqliteDb = null;
+		}
+		if (this.pgPool && typeof this.pgPool.end === 'function') {
+			try {
+				void this.pgPool.end().catch(() => {});
+			} catch {
+				// ignore close error
+			}
+			this.pgPool = null;
+			this.pgEnabled = false;
 		}
 	}
 }

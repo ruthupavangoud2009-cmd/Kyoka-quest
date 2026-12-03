@@ -29,6 +29,7 @@ export interface RpcConfig {
 	largeImageText?: string;
 	smallImageKey?: string;
 	smallImageText?: string;
+	party?: { id: string; size: [number, number] };
 	startTimestamp?: number | null;
 	endTimestamp?: number | null;
 	buttons?: RpcButton[];
@@ -36,7 +37,7 @@ export interface RpcConfig {
 }
 
 export interface DiscordPresenceUpdateData {
-	since: number | null;
+	since: number;
 	activities: Record<string, any>[];
 	status: OnlineStatusMode;
 	afk: boolean;
@@ -61,94 +62,109 @@ const VALID_MODES = new Set<string>([
 const VALID_STATUSES = new Set<string>(['online', 'idle', 'dnd', 'invisible']);
 
 /**
- * Built-in Rich Presence presets merged from:
+ * Built-in realistic player Rich Presence presets merged from:
  * - custom-discord-status-main (Minecraft, Dota 2, Terraria, GTA VI)
- * - gta6-rpc-troll-main (GTA VI Multiplayer Mode + buttons)
+ * - gta6-rpc-troll-main (GTA VI Multiplayer Beta + buttons for Desktop IPC)
  * - Discord-RPC-Selfbot-main (Spotify, Twitch)
  */
 export const RPC_PRESETS: Record<
 	string,
 	{ label: string; description: string; config: Partial<RpcConfig> }
 > = {
-	minecraft: {
-		label: 'Minecraft',
-		description: 'Minecraft game RPC with live elapsed timer',
-		config: {
-			mode: 'game',
-			applicationId: '1402418491272986635',
-			name: 'Minecraft',
-			details: 'Survival World',
-			state: 'In the game',
-		},
-	},
-	dota2: {
-		label: 'Dota 2',
-		description: 'Dota 2 game RPC with live match timer',
-		config: {
-			mode: 'game',
-			applicationId: '356875988589740042',
-			name: 'Dota 2',
-			details: 'Ranked Match',
-			state: 'In the game',
-		},
-	},
-	terraria: {
-		label: 'Terraria',
-		description: 'Terraria game RPC with live elapsed timer',
-		config: {
-			mode: 'game',
-			applicationId: '1402418344912752671',
-			name: 'Terraria',
-			details: 'Master Mode',
-			state: 'In the game',
-		},
-	},
 	gta6: {
 		label: 'GTA VI',
-		description: 'Grand Theft Auto VI RPC status',
+		description: 'Playing Grand Theft Auto VI — Freemode • Leonida (4 of 32)',
 		config: {
 			mode: 'game',
 			applicationId: '1445160676522856458',
 			name: 'Grand Theft Auto VI',
-			details: 'Vice City Online',
-			state: 'In the game',
+			details: 'Freemode • Vice City / Leonida',
+			state: 'In Online Session',
+			party: { id: 'gta6-session-1', size: [4, 32] },
 		},
 	},
 	gta6_troll: {
 		label: 'GTA6 Troll',
-		description: 'GTA VI Multiplayer Beta RPC preset with gamelogo & clickable buttons',
+		description: 'Playing Grand Theft Auto VI — Multiplayer Beta w/ gamelogo',
 		config: {
 			mode: 'game',
 			applicationId: '1540711673889824928',
 			name: 'Grand Theft Auto VI',
 			details: 'Multiplayer Mode',
-			state: 'Vice City Session',
+			state: 'In Online Lobby',
 			largeImageKey: 'gamelogo',
 			largeImageText: 'v0.861 Beta',
+			party: { id: 'gta6-beta-1', size: [8, 32] },
 			buttons: [
 				{ label: 'Get GTA VI', url: 'https://aka.ms/confidential' },
 				{ label: 'Join Beta', url: 'https://aka.ms/confidential' },
 			],
 		},
 	},
+	minecraft: {
+		label: 'Minecraft',
+		description: 'Playing Minecraft — Survival SMP (3 of 20)',
+		config: {
+			mode: 'game',
+			applicationId: '1402418491272986635',
+			name: 'Minecraft',
+			details: 'Playing Survival SMP',
+			state: 'In the Overworld',
+			party: { id: 'mc-smp-1', size: [3, 20] },
+		},
+	},
+	valorant: {
+		label: 'VALORANT',
+		description: 'Playing VALORANT — Competitive • Ascent (2 of 5)',
+		config: {
+			mode: 'game',
+			name: 'VALORANT',
+			details: 'Competitive • Ascent',
+			state: 'In a Party',
+			party: { id: 'val-party-1', size: [2, 5] },
+		},
+	},
+	dota2: {
+		label: 'Dota 2',
+		description: 'Playing Dota 2 — Ranked All Pick (5 of 10)',
+		config: {
+			mode: 'game',
+			applicationId: '356875988589740042',
+			name: 'Dota 2',
+			details: 'Ranked All Pick',
+			state: 'In a Match',
+			party: { id: 'dota-match-1', size: [5, 10] },
+		},
+	},
+	terraria: {
+		label: 'Terraria',
+		description: 'Playing Terraria — Master Mode World',
+		config: {
+			mode: 'game',
+			applicationId: '1402418344912752671',
+			name: 'Terraria',
+			details: 'Master Mode World',
+			state: 'In the game',
+		},
+	},
 	spotify: {
 		label: 'Spotify Chill',
-		description: 'Spotify Listening Rich Presence with track timer',
+		description: 'Listening to Spotify — Blinding Lights • The Weeknd',
 		config: {
 			mode: 'spotify',
 			name: 'Spotify',
-			details: 'Night Drive',
-			state: 'Kyoka Mix',
+			details: 'Blinding Lights',
+			state: 'The Weeknd',
 		},
 	},
 	twitch: {
 		label: 'Twitch Stream',
-		description: 'Purple Streaming RPC status with Twitch link',
+		description: 'Streaming Grand Theft Auto VI live on Twitch',
 		config: {
 			mode: 'twitch',
 			name: 'Twitch',
-			details: 'Kyoka Quest 24/7 Live',
-			state: 'Completing Discord Quests',
+			details: 'Playing Grand Theft Auto VI',
+			state: 'Live on Twitch',
 			url: 'https://www.twitch.tv/discord',
 		},
 	},
@@ -165,6 +181,7 @@ export function buildPresetRpcConfig(
 		gtavi: 'gta6',
 		mc: 'minecraft',
 		dota: 'dota2',
+		val: 'valorant',
 		spotify_chill: 'spotify',
 		twitch_live: 'twitch',
 	};
@@ -244,8 +261,7 @@ export interface ResolvedAsset {
 }
 
 /**
- * Resolve Discord application image asset names (like Discord-RPC-Selfbot/utils/discord.js)
- * while supporting direct IDs, `spotify:` image keys, and `mp:external/...` URLs.
+ * Resolve Discord application image asset names while supporting direct IDs, `spotify:`, and URLs.
  */
 export async function resolveDiscordAsset(
 	applicationId: string | undefined,
@@ -287,23 +303,24 @@ export async function resolveDiscordAsset(
 			return { id: String(matched.id), name: String(matched.name) };
 		}
 	} catch {
-		// Fall back cleanly to raw key on network/API failure
+		// Fall back cleanly to raw key
 	}
 	return { id: trimmed };
 }
 
 /**
- * Build standard Discord Gateway PresenceUpdate (Opcode 3) payload for Game, Spotify, Twitch,
- * Watching, Competing, Custom, or Off RPC modes.
+ * Build realistic Discord Gateway PresenceUpdate (Opcode 3) payload for User & Bot profiles.
  */
 export async function buildPresencePayload(
 	config: RpcConfig,
 	fetchImpl: typeof fetch = fetch,
 ): Promise<DiscordPresenceUpdateData> {
 	const status: OnlineStatusMode = config.status || 'online';
+	const since = status === 'idle' ? Date.now() : 0;
+
 	if (!config.enabled || config.mode === 'off') {
 		return {
-			since: status === 'idle' ? Date.now() : null,
+			since,
 			activities: [],
 			status,
 			afk: status === 'idle',
@@ -312,7 +329,7 @@ export async function buildPresencePayload(
 
 	if (config.mode === 'custom') {
 		return {
-			since: status === 'idle' ? Date.now() : null,
+			since,
 			activities: [
 				{
 					name: 'Custom Status',
@@ -332,11 +349,19 @@ export async function buildPresencePayload(
 
 	if (config.details) activity.details = config.details;
 	if (config.state) activity.state = config.state;
+	if (config.party?.id && Array.isArray(config.party?.size)) {
+		activity.party = {
+			id: config.party.id,
+			size: config.party.size,
+		};
+	}
 
 	if (config.startTimestamp || config.endTimestamp) {
 		activity.timestamps = {};
 		if (config.startTimestamp) activity.timestamps.start = Number(config.startTimestamp);
 		if (config.endTimestamp) activity.timestamps.end = Number(config.endTimestamp);
+	} else {
+		activity.timestamps = { start: Date.now() };
 	}
 
 	if (config.mode === 'spotify') {
@@ -344,10 +369,10 @@ export async function buildPresencePayload(
 		activity.name = config.name || 'Spotify';
 		activity.id = 'spotify:1';
 		activity.flags = (1 << 4) | (1 << 5);
-		if (!activity.timestamps) {
+		if (!config.endTimestamp) {
 			activity.timestamps = {
-				start: Date.now(),
-				end: Date.now() + 210_000,
+				start: Number(config.startTimestamp || Date.now()),
+				end: Number(config.startTimestamp || Date.now()) + 210_000,
 			};
 		}
 	} else if (config.mode === 'twitch') {
@@ -393,21 +418,8 @@ export async function buildPresencePayload(
 		}
 	}
 
-	// Custom clickable RPC buttons (User Gateway supports buttons + metadata.button_urls)
-	if (config.target === 'user' && Array.isArray(config.buttons) && config.buttons.length > 0) {
-		const validButtons = config.buttons
-			.filter((b) => b?.label && /^https?:\/\//i.test(b.url || ''))
-			.slice(0, 2);
-		if (validButtons.length > 0) {
-			activity.buttons = validButtons.map((b) => b.label.slice(0, 32));
-			activity.metadata = {
-				button_urls: validButtons.map((b) => b.url),
-			};
-		}
-	}
-
 	return {
-		since: status === 'idle' ? Date.now() : null,
+		since,
 		activities: [activity],
 		status,
 		afk: status === 'idle',
@@ -415,7 +427,7 @@ export async function buildPresencePayload(
 }
 
 /**
- * Push a live PresenceUpdate (Opcode 3) across active Gateway shards of a ClientQuest instance.
+ * Push a live PresenceUpdate (Opcode 3) across shard 0 of a ClientQuest instance.
  */
 export async function applyGatewayPresence(
 	websocketManager: { send: (shardId: number, payload: any) => Promise<void> },
@@ -431,16 +443,16 @@ export async function applyGatewayPresence(
 }
 
 /**
- * Generate a standalone Node discord-rpc IPC script (for users wanting local Desktop Rich Presence
- * presets such as GTA VI / Minecraft with clickable buttons without uploading a user token).
+ * Generate a standalone Node discord-rpc IPC script (supports custom buttons locally on PC).
  */
 export function generateDesktopRpcScript(config: RpcConfig): string {
-	const clientId = config.applicationId || '1402418491272986635';
+	const clientId = config.applicationId || '1445160676522856458';
 	const activity: Record<string, any> = {
 		details: config.details || config.name || 'Kyoka Quest',
-		state: config.state || 'Online 24/7',
+		state: config.state || 'In Online Session',
 		timestamps: { start: Date.now() },
 	};
+	if (config.party) activity.party = config.party;
 	if (config.largeImageKey || config.smallImageKey) {
 		activity.assets = {};
 		if (config.largeImageKey) activity.assets.large_image = config.largeImageKey;
@@ -480,8 +492,5 @@ export function describeRpcConfig(config: RpcConfig): string {
 	if (config.details) parts.push(`Details: ${config.details}`);
 	if (config.state) parts.push(`State: ${config.state}`);
 	if (config.url) parts.push(`URL: ${config.url}`);
-	if (config.buttons?.length) {
-		parts.push(`Buttons: ${config.buttons.map((b) => b.label).join(', ')}`);
-	}
 	return parts.join(' | ');
 }

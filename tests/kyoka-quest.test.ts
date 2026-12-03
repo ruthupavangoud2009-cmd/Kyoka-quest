@@ -544,28 +544,15 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			data: { name, options },
 		});
 
-		// Modular /help hub + select menu dropdown + single command ref
+		// Compact /help hub: only Creator, Bot Ping, and Stored Tokens (no command list)
 		await handleInteraction(mockClient, makeIx('help'), context);
-		const helpReply = replies.at(-1);
-		assert.ok(helpReply.payload.embeds[0].title.includes('Command Hub (17 Commands)'));
-		assert.equal(helpReply.payload.components[0].components[0].custom_id, HELP_SELECT_ID);
-
-		await handleInteraction(
-			mockClient,
-			{
-				type: 3,
-				id: 'sel-rpc',
-				token: 'tok-sel-rpc',
-				application_id: 'app-123',
-				user: { id: 'u-caller', username: 'Caller' },
-				data: { custom_id: HELP_SELECT_ID, values: ['rpc'] },
-			},
-			context,
-		);
-		assert.ok(updates.at(-1).payload.embeds[0].title.includes('RPC & Presence'));
-
-		await handleInteraction(mockClient, makeIx('help', [{ name: 'command', value: 'run' }]), context);
-		assert.ok(replies.at(-1).payload.embeds[0].title.includes('/run'));
+		const helpReply = edits.at(-1);
+		assert.ok(helpReply.payload.embeds[0].title.includes('Kyoka Quest — Hub'));
+		const helpFields = helpReply.payload.embeds[0].fields;
+		assert.ok(helpFields.some((f: any) => f.name.includes('Creator') && f.value.includes('1505515188991033409')));
+		assert.ok(helpFields.some((f: any) => f.name.includes('Bot Ping') && f.value.endsWith('ms')));
+		assert.ok(helpFields.some((f: any) => f.name.includes('Stored Tokens') && f.value === String(db.listUserConfigs().length)));
+		assert.equal(helpReply.payload.components, undefined);
 
 		await handleInteraction(mockClient, makeIx('quest-info', [{ name: 'query', value: 'Minecraft' }]), context);
 		await handleInteraction(mockClient, makeIx('countdown'), context);
@@ -622,20 +609,27 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		await handleInteraction(mockClient, makeIx('status', [{ name: 'value', value: 'dnd' }], 'u-caller'), context);
 		assert.ok(replies.at(-1).payload.content.includes('Only Bot Owner and Bot Admins'));
 
-		// Owner & Bot Admin can change Bot RPC/status
+		// Owner & Bot Admin can change Bot RPC/status when target='bot', while /rpc without target defaults to 'user'
 		await handleInteraction(
 			mockClient,
 			makeIx('owner', [{ name: 'action', value: 'botadmin' }, { name: 'value', value: 'add' }, { name: 'extra', value: 'admin-9' }], 'owner-1'),
 			context,
 		);
+		await handleInteraction(mockClient, makeIx('link', [{ name: 'token', value: 'token-admin-9' }], 'admin-9'), context);
 		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }], 'admin-9'), context);
+		assert.equal(appliedRpcs.at(-1).target, 'user');
+		assert.equal(appliedRpcs.at(-1).userId, 'admin-9');
+		assert.equal(appliedRpcs.at(-1).preset, 'gta6_troll');
+
+		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }, { name: 'target', value: 'bot' }], 'admin-9'), context);
 		assert.equal(appliedRpcs.at(-1).target, 'bot');
 		assert.equal(appliedRpcs.at(-1).preset, 'gta6_troll');
 
 		const gtaPayload = await buildPresencePayload(buildPresetRpcConfig('gta6_troll', { target: 'user' })!);
 		assert.equal(gtaPayload.activities[0].details, 'Multiplayer Mode');
-		assert.equal(gtaPayload.activities[0].buttons.length, 2);
+		assert.equal(gtaPayload.activities[0].party.size[1], 32);
 		assert.ok(generateDesktopRpcScript(appliedRpcs.at(-1)).includes('1540711673889824928'));
+		assert.ok(generateDesktopRpcScript(appliedRpcs.at(-1)).includes('Get GTA VI'));
 
 		await handleInteraction(
 			mockClient,
@@ -699,6 +693,11 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		await handleInteraction(
 			mockClient,
+			makeIx('link', [{ name: 'token', value: 'token-added-admin' }], '998877665544332211'),
+			context,
+		);
+		await handleInteraction(
+			mockClient,
 			{
 				type: 3,
 				id: 'sel-rpc-preset',
@@ -710,6 +709,8 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 		);
 		assert.equal(appliedRpcs.at(-1).preset, 'minecraft');
+		assert.equal(appliedRpcs.at(-1).target, 'user');
+		assert.equal(appliedRpcs.at(-1).userId, '998877665544332211');
 
 		await handlePrefixMessage(
 			mockClient,
@@ -741,7 +742,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('/rpc'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('Kyoka Quest — Hub'));
 	} finally {
 		db.close();
 		fs.rmSync(tmpDir, { recursive: true, force: true });

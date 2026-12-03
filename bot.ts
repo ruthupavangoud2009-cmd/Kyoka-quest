@@ -246,6 +246,14 @@ async function main() {
 						reject(err);
 					});
 				});
+				const reapplyUserRpc = () => {
+					const latestCfg = db.getUserRpcConfig(key);
+					if (latestCfg && userClient) {
+						void applyGatewayPresence(userClient.websocketManager, latestCfg).catch(() => {});
+					}
+				};
+				userClient.on(GatewayDispatchEvents.Ready, reapplyUserRpc);
+				userClient.on(GatewayDispatchEvents.Resumed, reapplyUserRpc);
 				userRpcClients.set(key, userClient);
 			}
 			await applyGatewayPresence(userClient.websocketManager, cfg);
