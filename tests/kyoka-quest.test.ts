@@ -142,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (33)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (34)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 33);
-		assert.equal(commandsJson.commands.length, 33);
+		assert.equal(commandsJson.total, 34);
+		assert.equal(commandsJson.commands.length, 34);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -384,7 +384,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 33);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 34);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -474,13 +474,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 33);
+		assert.equal(syncedGlobal.length, 34);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 33);
+		assert.equal(syncedGuild.length, 34);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -948,6 +948,14 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			'app-123',
 		);
 		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('Discord Badges'));
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-hca', channel_id: 'ch1', guild_id: 'g1', content: '!hca', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (34 Commands)'));
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },

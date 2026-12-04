@@ -110,11 +110,14 @@ function buildArgsForCommand(
 	switch (command) {
 		case 'help':
 		case 'h':
-		case 'cmds':
-		case 'commands':
 		case 'menu':
 			if (positional[0] && !args.command) args.command = positional[0];
 			return { commandName: 'help', args };
+		case 'hca':
+		case 'allcmds':
+		case 'cmds':
+		case 'commands':
+			return { commandName: 'hca', args };
 		case 'quests':
 		case 'q':
 		case 'list':

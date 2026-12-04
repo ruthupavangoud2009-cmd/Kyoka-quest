@@ -650,6 +650,11 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'hca',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Show ALL commands and what each command does in one list',
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -3878,6 +3883,45 @@ async function handleBadges(
 	});
 }
 
+async function handleHca(
+	_inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const categories: CommandCategory[] = [
+		'Quests & Rewards',
+		'RPC & Presence',
+		'Store & Crypto',
+		'Account & Tokens',
+		'Utility & Status',
+		'Owner Only',
+	];
+	const fields = categories
+		.map((cat) => {
+			const cmds = COMMAND_DOCS.filter((c) => c.category === cat);
+			if (cmds.length === 0) return null;
+			const lines = cmds.map(
+				(c) => `• \`/${c.name}\` (\`${prefix}${c.name}\`) — ${c.summary}`,
+			);
+			const val = lines.join('\n').slice(0, 1020);
+			return { name: `📌 ${cat} (${cmds.length})`, value: val, inline: false };
+		})
+		.filter((f): f is { name: string; value: string; inline: false } => Boolean(f));
+
+	await res.reply({
+		embeds: [
+			{
+				title: `📜 All Kyoka Quest Commands (${COMMAND_DOCS.length} Commands)`,
+				color: 0x5865f2,
+				description: `Prefix: \`${prefix}\` or \`/\` slash commands. Every command and its function:`,
+				fields,
+				footer: { text: `Use /help or ${prefix}help for interactive module explorer` },
+			},
+		],
+	});
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -4301,7 +4345,8 @@ export async function dispatchCommand(
 		name === 'freeforall' ||
 		name === 'freeaccess24' ||
 		name === 'myacconline' ||
-		name === 'badges';
+		name === 'badges' ||
+		name === 'hca';
 
 	const keyProtected =
 		name === 'run' ||
@@ -4445,6 +4490,9 @@ export async function dispatchCommand(
 			return;
 		case 'badges':
 			await handleBadges(inv, res, context, client);
+			return;
+		case 'hca':
+			await handleHca(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

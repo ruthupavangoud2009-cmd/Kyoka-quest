@@ -339,6 +339,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Reads Discord public_flags bitmask for you or any @user and lists every profile badge plus their Kyoka Quest plan.',
 		ownerOnly: false,
 	},
+	{
+		name: 'hca',
+		category: 'Utility & Status',
+		usage: '/hca',
+		prefixUsage: '{prefix}hca',
+		summary: 'Show ALL commands with their exact functions in one clean list',
+		details:
+			'Displays every Slash & Prefix command grouped by category with a short description of what each command does.',
+		ownerOnly: false,
+	},
 ];
 
 interface ModuleMeta {
