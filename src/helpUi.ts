@@ -349,6 +349,56 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Displays every Slash & Prefix command grouped by category with a short description of what each command does.',
 		ownerOnly: false,
 	},
+	{
+		name: 'setfreerequirment',
+		category: 'Owner Only',
+		usage: '/setfreerequirment <tag>',
+		prefixUsage: '{prefix}setfreerequirment <.gg/something>',
+		summary: 'Owner & Admin: set required Discord status tag for Free 24h access',
+		details:
+			'Sets the status/bio requirement (e.g. .gg/omyjointhis) users must keep to get Free 1-by-1 quest access.',
+		ownerOnly: true,
+	},
+	{
+		name: 'allowserver',
+		category: 'Owner Only',
+		usage: '/allowserver <server_id> [action]',
+		prefixUsage: '{prefix}allowserver <server_id>',
+		summary: 'Owner-only: allow only approved servers (auto-leaves any other server)',
+		details:
+			'Restricts the bot to your allowlisted Server IDs. Whenever the bot is added to an unapproved server, it leaves automatically.',
+		ownerOnly: true,
+	},
+	{
+		name: 'addreseller',
+		category: 'Owner Only',
+		usage: '/addreseller <add|remove|list> [@user]',
+		prefixUsage: '{prefix}addreseller <@user>',
+		summary: 'Owner-only: authorize a Reseller who can deploy /resellerpannel & /genkeys',
+		details:
+			'Grants or revokes Reseller permissions (saved in Supabase PostgreSQL) so resellers can run their own store panel and generate keys.',
+		ownerOnly: true,
+	},
+	{
+		name: 'resellerpannel',
+		category: 'Store & Crypto',
+		usage: '/resellerpannel [1m] [7days] [freeaccess24] [ltc] [channel]',
+		prefixUsage: '{prefix}resellerpannel 1m:0.5$ 7days:0.3$ freeaccess24:.gg/tag ltc:addy',
+		summary: 'Owner & Reseller: deploy a custom-priced Store Panel w/ custom LTC & Free tag',
+		details:
+			'Creates a server-branded store panel with custom 1-Month / 7-Day prices, Free status tag, and custom LTC address + TXID verification.',
+		ownerOnly: true,
+	},
+	{
+		name: 'ltc',
+		category: 'Store & Crypto',
+		usage: '/ltc <address>',
+		prefixUsage: '{prefix}ltc <ltc_address>',
+		summary: 'Owner-only: set your Litecoin (LTC) payout address for /buy & TXID check',
+		details:
+			'Saves your LTC address in PostgreSQL/SQLite. Buyers pay to this address and submit their TXID to verify & activate Premium instantly.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {

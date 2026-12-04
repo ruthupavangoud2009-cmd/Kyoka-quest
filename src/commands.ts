@@ -74,6 +74,7 @@ const MODAL_ID_LINK = 'kyoka_modal:link';
 const MODAL_ID_REDEEM = 'kyoka_modal:redeem';
 const MODAL_ID_VC = 'kyoka_modal:vc';
 const MODAL_ID_BADGES = 'kyoka_modal:badges';
+const MODAL_ID_LTC_TX_PREFIX = 'kyoka_modal:ltc_tx:';
 const PANEL_BTN_PREFIX = 'kyoka_panel:';
 
 const OWNER_ACTIONS = [
@@ -654,6 +655,117 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 			name: 'hca',
 			type: CMD_TYPE_CHAT_INPUT,
 			description: 'Show ALL commands and what each command does in one list',
+		},
+		{
+			name: 'setfreerequirment',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: set required Discord status tag for Free 24h access',
+			options: [
+				{
+					name: 'tag',
+					description: 'Required status/bio tag (e.g. .gg/omyjointhis)',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
+		{
+			name: 'allowserver',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: allow only approved servers (auto-leaves any other server)',
+			options: [
+				{
+					name: 'server_id',
+					description: 'Discord Server (Guild) ID',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'action',
+					description: 'Action (default: add)',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'Allow Server (add)', value: 'add' },
+						{ name: 'Remove Server', value: 'remove' },
+						{ name: 'List Allowed Servers', value: 'list' },
+					],
+				},
+			],
+		},
+		{
+			name: 'addreseller',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: add, remove, or list Resellers (@user)',
+			options: [
+				{
+					name: 'action',
+					description: 'Action to perform',
+					type: OPT_TYPE_STRING,
+					required: true,
+					choices: [
+						{ name: 'Add Reseller', value: 'add' },
+						{ name: 'Remove Reseller', value: 'remove' },
+						{ name: 'List Resellers', value: 'list' },
+					],
+				},
+				{
+					name: 'user',
+					description: 'Target @user',
+					type: OPT_TYPE_USER,
+					required: false,
+				},
+			],
+		},
+		{
+			name: 'resellerpannel',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner & Reseller: deploy a custom-priced Store Panel for this server',
+			options: [
+				{
+					name: 'price_1m',
+					description: '1 Month price in USD (e.g. 0.5)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'price_7d',
+					description: '7 Days price in USD (e.g. 0.3)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'free_tag',
+					description: 'Free 24h status requirement (e.g. .gg/something)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'ltc_address',
+					description: 'Your Litecoin (LTC) payout address',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'channel',
+					description: 'Channel to post the reseller panel into',
+					type: OPT_TYPE_CHANNEL,
+					required: false,
+				},
+			],
+		},
+		{
+			name: 'ltc',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: set your Litecoin (LTC) payout address',
+			options: [
+				{
+					name: 'address',
+					description: 'Your Litecoin (LTC) address',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
 		},
 	];
 
@@ -2560,7 +2672,9 @@ async function handleBuy(
 	}
 
 	if (subAction === 'free') {
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
 		const freeText = (
+			resellerCfg?.freeTag ||
 			context.db.getStatusGate().requiredText ||
 			process.env.FREE_GATE_TEXT ||
 			'gg.kyoka'
@@ -2606,8 +2720,14 @@ async function handleBuy(
 		if (inv.source === 'slash' || inv.source === 'button') {
 			await res.defer(true);
 		}
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
 		const gate = context.db.getStatusGate();
-		const requiredText = (gate.requiredText || process.env.FREE_GATE_TEXT || 'gg.kyoka').trim();
+		const requiredText = (
+			resellerCfg?.freeTag ||
+			gate.requiredText ||
+			process.env.FREE_GATE_TEXT ||
+			'gg.kyoka'
+		).trim();
 		let verified = false;
 		let verifyReason = '';
 
@@ -2691,29 +2811,61 @@ async function handleBuy(
 		return;
 	}
 
+	if (subAction.startsWith('tx_modal:')) {
+		const tag = subAction.endsWith('30d') ? '30d' : '7d';
+		if (res.showModal) {
+			await res.showModal({
+				custom_id: `${MODAL_ID_LTC_TX_PREFIX}${tag}`,
+				title: 'Confirm Litecoin (LTC) Payment',
+				components: [
+					{
+						type: 1,
+						components: [
+							{
+								type: 4,
+								custom_id: 'txid',
+								label: 'Litecoin Transaction ID (TXID)',
+								style: 1,
+								required: true,
+								placeholder: 'Paste your LTC transaction hash / TXID here...',
+							},
+						],
+					},
+				],
+			});
+			return;
+		}
+	}
+
 	if (subAction === 'prem_7d' || subAction === 'prem_30d') {
 		if (inv.source === 'slash' || inv.source === 'button') {
 			await res.defer(false);
 		}
 		const isMonth = subAction === 'prem_30d';
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
-		const planInfo = PLAN_PRICING[planKey];
-		const ltcAddress = (process.env.LTC_ADDRESS || '').trim();
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
+		const basePlanInfo = PLAN_PRICING[planKey];
+		const priceUsd = resellerCfg
+			? isMonth
+				? resellerCfg.price1mUsd
+				: resellerCfg.price7dUsd
+			: basePlanInfo.priceUsd;
+		const ltcAddress = (resellerCfg?.ltcAddress || context.db.getLtcAddress()).trim();
 		const ltcPrice = await getLtcPriceUsd();
-		const expectedLtc = (planInfo.priceUsd / ltcPrice).toFixed(6);
+		const expectedLtc = (priceUsd / ltcPrice).toFixed(6);
 		const tag = isMonth ? '30d' : '7d';
 
 		await res.updateOrReply({
 			embeds: [
 				{
-					title: `💎 Checkout — ${planInfo.label} ($${planInfo.priceUsd.toFixed(2)})`,
+					title: `💎 Checkout — ${basePlanInfo.label} ($${priceUsd.toFixed(2)})`,
 					color: 0xf1c40f,
 					description:
-						`Send **\`${expectedLtc} LTC\`** (~$${planInfo.priceUsd.toFixed(2)} USD) to the Litecoin address below, then click **Verify LTC Payment**:\n\n` +
-						`**LTC Address:** \`${ltcAddress || 'Not configured — ask Owner to set LTC_ADDRESS'}\``,
+						`Send **\`${expectedLtc} LTC\`** (~$${priceUsd.toFixed(2)} USD) to the Litecoin address below, then click **Enter TXID & Verify**:\n\n` +
+						`**LTC Address:** \`${ltcAddress || 'Not configured — ask Owner to run *ltc <address>'}\``,
 					fields: [
 						{ name: 'Amount (LTC)', value: `\`${expectedLtc} LTC\``, inline: true },
-						{ name: 'Price (USD)', value: `$${planInfo.priceUsd.toFixed(2)}`, inline: true },
+						{ name: 'Price (USD)', value: `$${priceUsd.toFixed(2)}`, inline: true },
 						{ name: 'LTC Rate', value: `$${ltcPrice.toFixed(2)}`, inline: true },
 					],
 					footer: {
@@ -2728,13 +2880,13 @@ async function handleBuy(
 						{
 							type: 2,
 							style: 3,
-							label: '🔍 Verify LTC Payment',
-							custom_id: `${BUY_BTN_PREFIX}check_ltc:${tag}`,
+							label: '🔍 Enter TXID & Verify',
+							custom_id: `${BUY_BTN_PREFIX}tx_modal:${tag}`,
 						},
 						{
 							type: 2,
 							style: 1,
-							label: `💳 Pay $${planInfo.priceUsd.toFixed(2)} w/ Balance`,
+							label: `💳 Pay $${priceUsd.toFixed(2)} w/ Balance`,
 							custom_id: `${BUY_BTN_PREFIX}pay_bal:${tag}`,
 						},
 						{
@@ -2751,18 +2903,24 @@ async function handleBuy(
 	}
 
 	if (subAction.startsWith('check_ltc:')) {
-		if (inv.source === 'slash' || inv.source === 'button') {
+		if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
 			await res.defer(true);
 		}
 		const isMonth = subAction.endsWith('30d');
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
-		const planInfo = PLAN_PRICING[planKey];
-		const ltcAddress = (process.env.LTC_ADDRESS || '').trim();
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
+		const basePlanInfo = PLAN_PRICING[planKey];
+		const priceUsd = resellerCfg
+			? isMonth
+				? resellerCfg.price1mUsd
+				: resellerCfg.price7dUsd
+			: basePlanInfo.priceUsd;
+		const ltcAddress = (resellerCfg?.ltcAddress || context.db.getLtcAddress()).trim();
 		const verifier = context.verifyLtc || verifyLtcPayment;
 		const check = await verifier({
 			db: context.db,
 			ltcAddress,
-			expectedUsd: planInfo.priceUsd,
+			expectedUsd: priceUsd,
 			txId: inv.args.txid ? String(inv.args.txid) : undefined,
 		});
 		if (!check.ok) {
@@ -2774,12 +2932,31 @@ async function handleBuy(
 			createdBy: inv.caller.id,
 			txRef: `ltc:${check.txid}`,
 		});
+		const redeemed = context.db.redeemLicenseKey(key.key_code, inv.caller.id);
+		if (redeemed.ok) {
+			const expTs = Math.floor(new Date(redeemed.subscription.expires_at).getTime() / 1000);
+			await res.reply({
+				ephemeral: true,
+				embeds: [
+					{
+						title: `✅ Payment Confirmed & ${basePlanInfo.label} Activated!`,
+						color: 0x57f287,
+						description:
+							`**TXID:** \`${check.txid}\`\n` +
+							`**Amount:** \`${check.amountLtc} LTC\` (~$${check.amountUsd.toFixed(2)})\n` +
+							`**Key:** \`${key.key_code}\` *(auto-redeemed)*\n` +
+							`**Expires:** <t:${expTs}:F> (<t:${expTs}:R>)`,
+					},
+				],
+			});
+			return;
+		}
 		await deliverKeyToUser(
 			inv,
 			res,
 			client,
 			key.key_code,
-			`${planInfo.label} (LTC TX \`${check.txid.slice(0, 12)}...\`)`,
+			`${basePlanInfo.label} (LTC TX \`${check.txid.slice(0, 12)}...\`)`,
 			prefix,
 		);
 		return;
@@ -2788,13 +2965,19 @@ async function handleBuy(
 	if (subAction.startsWith('pay_bal:')) {
 		const isMonth = subAction.endsWith('30d');
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
-		const planInfo = PLAN_PRICING[planKey];
-		const ok = context.db.deductUserBalanceUsd(inv.caller.id, planInfo.priceUsd);
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
+		const basePlanInfo = PLAN_PRICING[planKey];
+		const priceUsd = resellerCfg
+			? isMonth
+				? resellerCfg.price1mUsd
+				: resellerCfg.price7dUsd
+			: basePlanInfo.priceUsd;
+		const ok = context.db.deductUserBalanceUsd(inv.caller.id, priceUsd);
 		if (!ok) {
 			const bal = context.db.getUserWallet(inv.caller.id)?.balance_usd ?? 0;
 			await res.reply({
 				ephemeral: true,
-				content: `❌ Insufficient confirmed balance (**$${bal.toFixed(2)}**). Need **$${planInfo.priceUsd.toFixed(2)}**. Deposit via \`/deposit\` or pay with LTC!`,
+				content: `❌ Insufficient confirmed balance (**$${bal.toFixed(2)}**). Need **$${priceUsd.toFixed(2)}**. Deposit via \`/deposit\` or pay with LTC!`,
 			});
 			return;
 		}
@@ -2803,7 +2986,7 @@ async function handleBuy(
 			createdBy: inv.caller.id,
 			txRef: `bal:${inv.caller.id}:${Date.now()}`,
 		});
-		await deliverKeyToUser(inv, res, client, key.key_code, planInfo.label, prefix);
+		await deliverKeyToUser(inv, res, client, key.key_code, basePlanInfo.label, prefix);
 		return;
 	}
 
@@ -2992,10 +3175,10 @@ async function handleGenkeys(
 	res: CommandResponder,
 	context: CommandRuntimeContext,
 ): Promise<void> {
-	if (!isBotAdmin(inv.caller.id, context)) {
+	if (!isBotAdmin(inv.caller.id, context) && !context.db.isReseller(inv.caller.id)) {
 		await res.reply({
 			ephemeral: true,
-			content: '👑 Only **Bot Owner** and **Bot Admins** can generate license keys.',
+			content: '👑 Only **Bot Owner**, **Bot Admins**, and **Resellers** can generate license keys.',
 		});
 		return;
 	}
@@ -3922,6 +4105,193 @@ async function handleHca(
 	});
 }
 
+async function handleAllowServer(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can manage allowed servers.',
+		});
+		return;
+	}
+	const action = String(inv.args.action || 'add').trim().toLowerCase();
+	const serverId = extractDiscordId(inv.args.server_id || inv.guildId || '');
+	if (action === 'add' && serverId) {
+		context.db.addAllowedServer(serverId);
+		await context.db.flushPostgres();
+		await res.reply({
+			ephemeral: true,
+			content: `✅ Server \`${serverId}\` added to **Allowed Servers**! Bot will auto-leave any server not on this list.`,
+		});
+		return;
+	}
+	if (action === 'remove' && serverId) {
+		context.db.removeAllowedServer(serverId);
+		await context.db.flushPostgres();
+		await res.reply({
+			ephemeral: true,
+			content: `🗑️ Removed server \`${serverId}\` from **Allowed Servers**.`,
+		});
+		return;
+	}
+	const list = context.db.getAllowedServers();
+	await res.reply({
+		ephemeral: true,
+		content: `🛡️ **Allowed Servers (${list.length}):** ${list.length ? list.map((id) => `\`${id}\``).join(', ') : 'All servers allowed (none added yet)'}.`,
+	});
+}
+
+async function handleAddReseller(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can add or remove Resellers.',
+		});
+		return;
+	}
+	const action = String(inv.args.action || 'add').trim().toLowerCase();
+	const targetId = extractDiscordId(inv.args.user || inv.args.value || '');
+	if (action === 'add' && targetId) {
+		context.db.addReseller(targetId);
+		await context.db.flushPostgres();
+		await res.reply({
+			ephemeral: true,
+			content: `🏪 Added <@${targetId}> (\`${targetId}\`) as **Bot Reseller** (saved in database — can use \`/resellerpannel\` & \`/genkeys\`).`,
+		});
+		return;
+	}
+	if (action === 'remove' && targetId) {
+		context.db.removeReseller(targetId);
+		await context.db.flushPostgres();
+		await res.reply({
+			ephemeral: true,
+			content: `Removed <@${targetId}> (\`${targetId}\`) from **Bot Resellers**.`,
+		});
+		return;
+	}
+	const list = context.db.getResellers();
+	await res.reply({
+		ephemeral: true,
+		content: `🏪 **Resellers (${list.length}):** ${list.length ? list.map((id) => `<@${id}> (\`${id}\`)`).join(', ') : 'None yet'}.`,
+	});
+}
+
+async function handleLtc(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can set the main LTC address.',
+		});
+		return;
+	}
+	const addr = String(inv.args.address || '').trim();
+	if (!addr) {
+		const cur = context.db.getLtcAddress();
+		await res.reply({
+			ephemeral: true,
+			content: cur ? `🪙 Current LTC Address: \`${cur}\`` : 'Usage: `*ltc <your_ltc_address>`',
+		});
+		return;
+	}
+	context.db.setLtcAddress(addr);
+	await context.db.flushPostgres();
+	await res.reply({
+		ephemeral: true,
+		content: `🪙 Saved LTC payout address: \`${addr}\` (persisted in database!).`,
+	});
+}
+
+async function handleResellerPanel(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context) && !context.db.isReseller(inv.caller.id)) {
+		await res.reply({
+			ephemeral: true,
+			content: '🏪 Only **Bot Owner**, **Bot Admins**, and authorized **Resellers** (`*addreseller @user`) can deploy `/resellerpannel`.',
+		});
+		return;
+	}
+
+	const guildId = inv.guildId || 'global';
+	const existing = context.db.getResellerConfig(guildId);
+	const price1m = Number.isFinite(Number(inv.args.price_1m)) && Number(inv.args.price_1m) > 0
+		? Number(inv.args.price_1m)
+		: existing?.price1mUsd ?? 0.5;
+	const price7d = Number.isFinite(Number(inv.args.price_7d)) && Number(inv.args.price_7d) > 0
+		? Number(inv.args.price_7d)
+		: existing?.price7dUsd ?? 0.3;
+	const freeTag = String(inv.args.free_tag || existing?.freeTag || context.db.getStatusGate().requiredText || 'gg.kyoka').trim();
+	const ltcAddress = String(inv.args.ltc_address || existing?.ltcAddress || context.db.getLtcAddress()).trim();
+
+	context.db.setResellerConfig({
+		guildId,
+		ownerId: inv.caller.id,
+		price1mUsd: price1m,
+		price7dUsd: price7d,
+		freeTag,
+		ltcAddress,
+		updatedAt: new Date().toISOString(),
+	});
+	await context.db.flushPostgres();
+
+	const prefix = context.db.getPrefix();
+	const panelPayload: ReplyPayload = {
+		embeds: [
+			{
+				title: '🏪 Kyoka Quest — Official Server Store',
+				color: 0xe67e22,
+				description:
+					'Choose your plan below — click any button privately (**only you can see your reply**):\n\n' +
+					`┏ **🎁 Free Access (24h):** Keep \`${freeTag}\` in your Status/Bio (1 quest at a time)\n` +
+					`┣ **⚡ 7 Days Premium:** \`$${price7d.toFixed(2)}\` (Run ALL quests + RPC + 24/7 VC)\n` +
+					`┣ **👑 1 Month Premium:** \`$${price1m.toFixed(2)}\` (Run ALL quests + RPC + 24/7 VC)\n` +
+					`┗ **🪙 Pay via LTC:** \`${ltcAddress || 'Ask server reseller'}\``,
+				footer: {
+					text: `After paying LTC, click Enter TXID & Verify | Or /redeem <key>`,
+				},
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: `🎁 Free (${freeTag})`, custom_id: `${BUY_BTN_PREFIX}free` },
+					{ type: 2, style: 1, label: `⚡ 7 Days ($${price7d.toFixed(2)})`, custom_id: `${BUY_BTN_PREFIX}prem_7d` },
+					{ type: 2, style: 1, label: `👑 1 Month ($${price1m.toFixed(2)})`, custom_id: `${BUY_BTN_PREFIX}prem_30d` },
+					{ type: 2, style: 2, label: '🔑 Redeem Key', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
+				],
+			},
+		],
+	};
+
+	const targetChan = extractDiscordId(inv.args.channel) || inv.channelId;
+	if (client?.api?.channels?.createMessage && inv.source === 'slash') {
+		await res.defer(true);
+		await client.api.channels.createMessage(targetChan, panelPayload);
+		await res.reply({
+			ephemeral: true,
+			content: `✅ Deployed Reseller Panel in <#${targetChan}> (` +
+				`1M: \`$${price1m.toFixed(2)}\` • 7D: \`$${price7d.toFixed(2)}\` • Free: \`${freeTag}\` • LTC: \`${ltcAddress || 'default'}\`)!`,
+		});
+		return;
+	}
+	await res.reply(panelPayload);
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -4346,7 +4716,12 @@ export async function dispatchCommand(
 		name === 'freeaccess24' ||
 		name === 'myacconline' ||
 		name === 'badges' ||
-		name === 'hca';
+		name === 'hca' ||
+		name === 'setfreerequirment' ||
+		name === 'allowserver' ||
+		name === 'addreseller' ||
+		name === 'resellerpannel' ||
+		name === 'ltc';
 
 	const keyProtected =
 		name === 'run' ||
@@ -4493,6 +4868,21 @@ export async function dispatchCommand(
 			return;
 		case 'hca':
 			await handleHca(inv, res, context);
+			return;
+		case 'setfreerequirment':
+			await handleFreeAccess24(inv, res, context);
+			return;
+		case 'allowserver':
+			await handleAllowServer(inv, res, context);
+			return;
+		case 'addreseller':
+			await handleAddReseller(inv, res, context);
+			return;
+		case 'resellerpannel':
+			await handleResellerPanel(inv, res, context, client);
+			return;
+		case 'ltc':
+			await handleLtc(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -4722,6 +5112,11 @@ export async function handleInteraction(
 		} else if (modalCid === MODAL_ID_BADGES) {
 			commandName = 'badges';
 			args.user = fields.user || '';
+		} else if (modalCid.startsWith(MODAL_ID_LTC_TX_PREFIX)) {
+			commandName = 'buy';
+			const tag = modalCid.slice(MODAL_ID_LTC_TX_PREFIX.length);
+			args.action = `check_ltc:${tag}`;
+			args.txid = fields.txid || '';
 		} else {
 			return;
 		}

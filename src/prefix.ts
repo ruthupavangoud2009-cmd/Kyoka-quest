@@ -338,6 +338,57 @@ function buildArgsForCommand(
 		case 'badge':
 			if (!args.user && positional[0]) args.user = positional[0];
 			return { commandName: 'badges', args };
+		case 'setfreerequirment':
+		case 'setfreerequirement':
+			if (!args.tag && positional[0]) args.tag = rawTail || positional[0];
+			return { commandName: 'setfreerequirment', args };
+		case 'allowserver': {
+			const first = positional[0]?.toLowerCase();
+			if (first === 'remove' || first === 'list' || first === 'add') {
+				args.action = first;
+				if (positional[1]) args.server_id = positional[1];
+			} else if (positional[0]) {
+				args.action = 'add';
+				args.server_id = positional[0];
+			} else {
+				args.action = 'list';
+			}
+			return { commandName: 'allowserver', args };
+		}
+		case 'addreseller':
+		case 'reseller': {
+			const first = positional[0]?.toLowerCase();
+			if (first === 'add' || first === 'remove' || first === 'list') {
+				args.action = first;
+				if (positional[1]) args.user = positional[1];
+			} else if (positional[0]) {
+				args.action = 'add';
+				args.user = positional[0];
+			} else {
+				args.action = 'list';
+			}
+			return { commandName: 'addreseller', args };
+		}
+		case 'ltc':
+			if (!args.address && positional[0]) args.address = positional[0];
+			return { commandName: 'ltc', args };
+		case 'resellerpannel':
+		case 'resellerpanel': {
+			for (const tok of [ ...positional, ...Object.entries(kv).map(([k, v]) => `${k}:${v}`) ]) {
+				const idx = tok.indexOf(':');
+				if (idx > 0) {
+					const k = tok.slice(0, idx).toLowerCase();
+					const v = tok.slice(idx + 1).replace(/\$/g, '').trim();
+					if (k === '1m' || k === 'month' || k === '30d') args.price_1m = parseFloat(v);
+					else if (k === '7days' || k === '7d' || k === '1w' || k === 'week') args.price_7d = parseFloat(v);
+					else if (k === 'freeaccess24' || k === 'free' || k === 'tag') args.free_tag = v;
+					else if (k === 'ltc' || k === 'addy') args.ltc_address = v;
+				} else if (/^<#\d+>$/.test(tok) || /^\d{16,22}$/.test(tok)) {
+					args.channel = tok;
+				}
+			}
+			return { commandName: 'resellerpannel', args };
+		}
 		default:
 			return { commandName: command, args };
 	}

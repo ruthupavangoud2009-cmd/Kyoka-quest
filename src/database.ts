@@ -110,6 +110,16 @@ export interface KeepOnlineConfig {
 	updatedAt: string;
 }
 
+export interface ResellerServerConfig {
+	guildId: string;
+	ownerId: string;
+	price7dUsd: number;
+	price1mUsd: number;
+	freeTag: string;
+	ltcAddress: string;
+	updatedAt: string;
+}
+
 interface JsonStoreShape {
 	bot_state: Record<string, string>;
 	quests: Record<string, QuestRecord>;
@@ -1550,6 +1560,83 @@ export class KyokaDatabase {
 			}
 		}
 		return out;
+	}
+
+	getResellers(): string[] {
+		return this.getJsonListSetting('bot_resellers');
+	}
+
+	addReseller(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getResellers();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('bot_resellers', [...list, id]);
+		return true;
+	}
+
+	removeReseller(userId: string): boolean {
+		const id = userId.trim();
+		const list = this.getResellers();
+		if (!list.includes(id)) return false;
+		this.setJsonListSetting('bot_resellers', list.filter((x) => x !== id));
+		return true;
+	}
+
+	isReseller(userId: string): boolean {
+		return this.getResellers().includes(userId.trim());
+	}
+
+	getAllowedServers(): string[] {
+		return this.getJsonListSetting('allowed_servers');
+	}
+
+	addAllowedServer(guildId: string): boolean {
+		const id = guildId.trim();
+		const list = this.getAllowedServers();
+		if (list.includes(id)) return false;
+		this.setJsonListSetting('allowed_servers', [...list, id]);
+		return true;
+	}
+
+	removeAllowedServer(guildId: string): boolean {
+		const id = guildId.trim();
+		const list = this.getAllowedServers();
+		if (!list.includes(id)) return false;
+		this.setJsonListSetting('allowed_servers', list.filter((x) => x !== id));
+		return true;
+	}
+
+	isServerAllowed(guildId: string): boolean {
+		const list = this.getAllowedServers();
+		if (list.length === 0) return true;
+		return list.includes(guildId.trim());
+	}
+
+	getLtcAddress(): string {
+		const saved = (this.getSetting('ltc_address') || '').trim();
+		return saved || (process.env.LTC_ADDRESS || '').trim();
+	}
+
+	setLtcAddress(address: string): void {
+		this.setSetting('ltc_address', address.trim());
+	}
+
+	getResellerConfig(guildId: string): ResellerServerConfig | null {
+		if (!guildId) return null;
+		const raw = this.getSetting(`reseller_config:${guildId}`);
+		if (!raw) return null;
+		try {
+			return JSON.parse(raw) as ResellerServerConfig;
+		} catch {
+			return null;
+		}
+	}
+
+	setResellerConfig(cfg: ResellerServerConfig): void {
+		this.setSetting(
+			`reseller_config:${cfg.guildId}`,
+			JSON.stringify({ ...cfg, updatedAt: new Date().toISOString() }),
+		);
 	}
 
 	getUserWallet(discordUserId: string): UserWalletRecord | null {

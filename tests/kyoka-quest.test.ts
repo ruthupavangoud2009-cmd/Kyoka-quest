@@ -142,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (34)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (39)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 34);
-		assert.equal(commandsJson.commands.length, 34);
+		assert.equal(commandsJson.total, 39);
+		assert.equal(commandsJson.commands.length, 39);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -384,7 +384,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 34);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 39);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -474,13 +474,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 34);
+		assert.equal(syncedGlobal.length, 39);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 34);
+		assert.equal(syncedGuild.length, 39);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -955,7 +955,68 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (34 Commands)'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (39 Commands)'));
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-setfreq', channel_id: 'ch1', guild_id: 'g1', content: '!setfreerequirment .gg/omyjointhis', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getStatusGate().requiredText, '.gg/omyjointhis');
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-allowsrv', channel_id: 'ch1', guild_id: 'g1', content: '!allowserver 999888777666555444', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.isServerAllowed('999888777666555444'), true);
+		assert.equal(db.isServerAllowed('111'), false);
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-addres', channel_id: 'ch1', guild_id: 'g1', content: '!addreseller <@555444333222111000>', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.isReseller('555444333222111000'), true);
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-ltc', channel_id: 'ch1', guild_id: 'g1', content: '!ltc LtcMainAddy123', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getLtcAddress(), 'LtcMainAddy123');
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-respanel', channel_id: 'ch1', guild_id: 'g1', content: '!resellerpannel 1m:0.5$ 7days:0.3$ freeaccess24:.gg/reseller ltc:LtcReseller99', author: { id: '555444333222111000', username: 'Reseller' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getResellerConfig('g1')?.price1mUsd, 0.5);
+		assert.equal(db.getResellerConfig('g1')?.price7dUsd, 0.3);
+		assert.equal(db.getResellerConfig('g1')?.ltcAddress, 'LtcReseller99');
+
+		await handleInteraction(
+			mockClient,
+			{
+				type: 5,
+				id: 'ix-ltc-modal',
+				token: 'tok-ltc-modal',
+				application_id: 'app-123',
+				guild_id: 'g1',
+				user: { id: 'u-buyer-ltc', username: 'LtcBuyer' },
+				data: {
+					custom_id: 'kyoka_modal:ltc_tx:30d',
+					components: [{ type: 1, components: [{ type: 4, custom_id: 'txid', value: 'ltc-tx-999' }] }],
+				},
+			},
+			context,
+		);
+		assert.equal(db.getUserSubscription('u-buyer-ltc')?.plan, 'premium');
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },
