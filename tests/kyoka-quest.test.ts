@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (28)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (29)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 28);
-		assert.equal(commandsJson.commands.length, 28);
+		assert.equal(commandsJson.total, 29);
+		assert.equal(commandsJson.commands.length, 29);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 28);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 29);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -473,13 +473,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 28);
+		assert.equal(syncedGlobal.length, 29);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 28);
+		assert.equal(syncedGuild.length, 29);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -871,6 +871,11 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		await handleInteraction(mockClient, makeIx('offsecurity', [], 'owner-1'), context);
 		assert.equal(db.isKeyGateEnabled(), false);
 		assert.equal(db.getStatusGate().enabled, false);
+
+		// /setlimit 500 (default 350+)
+		assert.equal(db.getConcurrencyLimit(), 350);
+		await handleInteraction(mockClient, makeIx('setlimit', [{ name: 'limit', value: 500 }], 'owner-1'), context);
+		assert.equal(db.getConcurrencyLimit(), 500);
 
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence
 		await handleInteraction(

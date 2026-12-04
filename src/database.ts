@@ -1457,6 +1457,19 @@ export class KyokaDatabase {
 		this.setSetting('key_gate_enabled', enabled ? 'true' : 'false');
 	}
 
+	getConcurrencyLimit(): number {
+		const saved = this.getIntSetting('concurrency_limit', 0);
+		if (saved > 0) return Math.min(2000, Math.max(1, saved));
+		const envVal = parseInt(process.env.CONCURRENCY_LIMIT || '350', 10);
+		return Number.isFinite(envVal) && envVal > 0 ? Math.min(2000, envVal) : 350;
+	}
+
+	setConcurrencyLimit(limit: number): number {
+		const clamped = Math.min(2000, Math.max(1, Math.floor(limit)));
+		this.setSetting('concurrency_limit', String(clamped));
+		return clamped;
+	}
+
 	getUserWallet(discordUserId: string): UserWalletRecord | null {
 		if (this.engine === 'sqlite' && this.sqliteDb) {
 			const row = this.sqliteDb

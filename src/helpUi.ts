@@ -288,6 +288,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Turns off both the license key gate and the Discord status/bio gate at once so every user can access all features freely.',
 		ownerOnly: true,
 	},
+	{
+		name: 'setlimit',
+		category: 'Owner Only',
+		usage: '/setlimit <limit>',
+		prefixUsage: '{prefix}setlimit <1..2000>',
+		summary: 'Owner & Admin: set concurrent multi-account limit (default 350, no cooldown)',
+		details:
+			'Sets how many Discord accounts run quests, RPC, and VC simultaneously (up to 2000 at the same time with zero cooldown).',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {

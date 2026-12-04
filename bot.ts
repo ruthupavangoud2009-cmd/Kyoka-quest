@@ -144,24 +144,34 @@ async function runAllConfiguredAccounts(
 		};
 	}
 
+	const limit = db.getConcurrencyLimit();
 	let accountsRun = 0;
 	let totalCompleted = 0;
-	for (const userTok of candidateTokens) {
-		try {
-			const res = await executeQuestsForUserToken(userTok, db, runtime);
-			accountsRun++;
-			totalCompleted += res.questsCompleted;
-		} catch (err: any) {
-			console.warn(
-				`[${BOT_NAME}] Hybrid user quest cycle warning:`,
-				err?.message || String(err),
-			);
+	let cursor = 0;
+	const workerCount = Math.min(limit, candidateTokens.length);
+
+	const worker = async () => {
+		while (cursor < candidateTokens.length) {
+			const idx = cursor++;
+			const userTok = candidateTokens[idx];
+			try {
+				const res = await executeQuestsForUserToken(userTok, db, runtime);
+				accountsRun++;
+				totalCompleted += res.questsCompleted;
+			} catch (err: any) {
+				console.warn(
+					`[${BOT_NAME}] Hybrid user quest cycle warning:`,
+					err?.message || String(err),
+				);
+			}
 		}
-	}
+	};
+
+	await Promise.all(Array.from({ length: workerCount }, () => worker()));
 	return {
 		accountsRun,
 		totalCompleted,
-		summary: `Processed ${accountsRun}/${candidateTokens.length} account(s), completed ${totalCompleted} quest(s).`,
+		summary: `Processed ${accountsRun}/${candidateTokens.length} account(s) concurrently (limit ${limit}), completed ${totalCompleted} quest(s).`,
 	};
 }
 

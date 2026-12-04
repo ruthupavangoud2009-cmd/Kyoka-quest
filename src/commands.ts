@@ -572,6 +572,19 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'setlimit',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: set concurrent multi-account limit (default: 350, no cooldown)',
+			options: [
+				{
+					name: 'limit',
+					description: 'Max accounts to run simultaneously (1 to 2000)',
+					type: OPT_TYPE_INTEGER,
+					required: true,
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -3334,6 +3347,43 @@ async function handleOffsecurity(
 	});
 }
 
+async function handleSetLimit(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can change the concurrency limit.',
+		});
+		return;
+	}
+	const rawLimit = Number(inv.args.limit);
+	if (!Number.isFinite(rawLimit) || rawLimit < 1) {
+		const cur = context.db.getConcurrencyLimit();
+		await res.reply({
+			ephemeral: true,
+			content: `⚡ Current simultaneous account limit: **${cur}** (0 cooldown). Use \`/setlimit limit:500\` (1–2000).`,
+		});
+		return;
+	}
+	const updated = context.db.setConcurrencyLimit(rawLimit);
+	await res.reply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: '⚡ Concurrency Limit Updated',
+				color: 0x57f287,
+				description:
+					`┏ **Simultaneous Accounts:** \`${updated}\`\n` +
+					`┣ **Cooldown:** \`0ms (Disabled)\`\n` +
+					`┗ Bot will process up to **${updated}** accounts at the exact same time!`,
+			},
+		],
+	});
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -3734,7 +3784,8 @@ export async function dispatchCommand(
 		name === 'botadmin' ||
 		name === 'panel' ||
 		name === 'keygate' ||
-		name === 'offsecurity';
+		name === 'offsecurity' ||
+		name === 'setlimit';
 
 	const keyProtected =
 		name === 'run' ||
@@ -3862,6 +3913,9 @@ export async function dispatchCommand(
 			return;
 		case 'offsecurity':
 			await handleOffsecurity(inv, res, context);
+			return;
+		case 'setlimit':
+			await handleSetLimit(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

@@ -308,6 +308,12 @@ function buildArgsForCommand(
 		case 'onsecurity':
 			args.mode = command === 'onsecurity' ? 'on' : (positional[0] || 'off');
 			return { commandName: 'offsecurity', args };
+		case 'setlimit':
+		case 'limit':
+			if (!args.limit && positional[0] && /^\d+$/.test(positional[0])) {
+				args.limit = parseInt(positional[0], 10);
+			}
+			return { commandName: 'setlimit', args };
 		default:
 			return { commandName: command, args };
 	}
