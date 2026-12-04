@@ -384,6 +384,20 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 	try {
 		assert.equal(KYOKA_SLASH_COMMANDS.length, 28);
+		for (const cmd of KYOKA_SLASH_COMMANDS) {
+			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
+			let seenOptional = false;
+			for (const opt of cmd.options || []) {
+				if (opt.required) {
+					assert.equal(seenOptional, false, `Required option ${opt.name} after optional in /${cmd.name}`);
+				} else {
+					seenOptional = true;
+				}
+				if ('choices' in opt && Array.isArray(opt.choices)) {
+					assert.ok(opt.choices.length <= 25, `Too many choices (${opt.choices.length}) in /${cmd.name}.${opt.name}`);
+				}
+			}
+		}
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),

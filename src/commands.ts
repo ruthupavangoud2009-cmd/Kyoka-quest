@@ -116,13 +116,9 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 			options: [
 				{
 					name: 'command',
-					description: 'Inspect detailed help for one command',
+					description: 'Inspect detailed help for any command or module (e.g. rpc, vc, buy)',
 					type: OPT_TYPE_STRING,
 					required: false,
-					choices: COMMAND_DOCS.map((c) => ({
-						name: `/${c.name} — ${c.summary}`.slice(0, 100),
-						value: c.name,
-					})),
 				},
 			],
 		},
@@ -453,16 +449,16 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 			description: 'Owner-only: transfer native funds from the bot wallet',
 			options: [
 				{
-					name: 'to_address',
-					description: 'Destination EVM wallet address (defaults to MASTER_WALLET_ADDRESS)',
-					type: OPT_TYPE_STRING,
-					required: false,
-				},
-				{
 					name: 'amount',
 					description: 'Amount in native token (e.g. 0.01)',
 					type: OPT_TYPE_STRING,
 					required: true,
+				},
+				{
+					name: 'to_address',
+					description: 'Destination EVM wallet address (defaults to MASTER_WALLET_ADDRESS)',
+					type: OPT_TYPE_STRING,
+					required: false,
 				},
 			],
 		},
