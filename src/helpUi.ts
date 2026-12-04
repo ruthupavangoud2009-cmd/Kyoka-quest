@@ -278,6 +278,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Enable or disable the license key requirement for quests, RPC, and VC. When OFF, all linked users have unlimited access.',
 		ownerOnly: true,
 	},
+	{
+		name: 'offsecurity',
+		category: 'Owner Only',
+		usage: '/offsecurity [off|on]',
+		prefixUsage: '{prefix}offsecurity (or {prefix}onsecurity)',
+		summary: 'Owner-only: disable ALL key & status/bio gates so everything is open to everyone',
+		details:
+			'Turns off both the license key gate and the Discord status/bio gate at once so every user can access all features freely.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {

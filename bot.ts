@@ -258,6 +258,24 @@ async function main() {
 		};
 		userClient.on(GatewayDispatchEvents.Ready, reapplyUserState);
 		userClient.on(GatewayDispatchEvents.Resumed, reapplyUserState);
+		userClient.on(GatewayDispatchEvents.VoiceStateUpdate, (vs: any) => {
+			if (!userClient) return;
+			const uid = String(vs?.user_id || vs?.member?.user?.id || '');
+			if (uid && uid !== key) return;
+			if (!vs?.channel_id) {
+				const latestVc = db.getUserVcConfig(key);
+				if (latestVc && latestVc.enabled && latestVc.guildId && latestVc.channelId) {
+					setTimeout(() => {
+						const stillEnabled = db.getUserVcConfig(key);
+						if (stillEnabled && stillEnabled.enabled && userRpcClients.get(key) === userClient) {
+							void applyGatewayVoiceState(userClient.websocketManager, stillEnabled).catch(
+								() => {},
+							);
+						}
+					}, 1500);
+				}
+			}
+		});
 		userRpcClients.set(key, userClient);
 		return userClient;
 	};
@@ -580,6 +598,13 @@ async function main() {
 						);
 					});
 				}
+				setInterval(() => {
+					for (const item of db.listUserVcConfigs()) {
+						if (!userRpcClients.has(item.discordUserId)) {
+							void applyVc(item.config, item.discordUserId).catch(() => {});
+						}
+					}
+				}, 45_000);
 				startCryptoSweeperLoop(db, {
 					intervalMs: 60_000,
 					onSweepLog: async (msg) => {

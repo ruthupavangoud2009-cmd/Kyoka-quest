@@ -304,6 +304,10 @@ function buildArgsForCommand(
 		case 'keysystem':
 			if (!args.mode && positional[0]) args.mode = positional[0];
 			return { commandName: 'keygate', args };
+		case 'offsecurity':
+		case 'onsecurity':
+			args.mode = command === 'onsecurity' ? 'on' : (positional[0] || 'off');
+			return { commandName: 'offsecurity', args };
 		default:
 			return { commandName: command, args };
 	}

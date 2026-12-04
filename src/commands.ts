@@ -558,6 +558,23 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'offsecurity',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: disable ALL key & status/bio gates so everything is open to everyone',
+			options: [
+				{
+					name: 'mode',
+					description: 'off = open everything to everyone (default), on = re-enable key gate',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'OFF — Open Everything to Everyone (default)', value: 'off' },
+						{ name: 'ON — Re-enable Key Gate', value: 'on' },
+					],
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -3237,6 +3254,48 @@ async function handleKeygate(
 	});
 }
 
+async function handleOffsecurity(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can run `/offsecurity`.',
+		});
+		return;
+	}
+	const raw = String(inv.args.mode || 'off').trim().toLowerCase();
+	if (raw === 'on' || raw === 'true') {
+		context.db.setKeyGateEnabled(true);
+		await res.reply({
+			ephemeral: true,
+			content: '🔐 **Security Gate Re-Enabled!** Key/Status requirements are active again.',
+		});
+		return;
+	}
+
+	context.db.setKeyGateEnabled(false);
+	const curGate = context.db.getStatusGate();
+	if (curGate.enabled) {
+		context.db.setStatusGate({ ...curGate, enabled: false });
+	}
+	await res.reply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: '🔓 All Security Disabled — Open Access Mode',
+				color: 0x57f287,
+				description:
+					'┏ **License Key Gate:** `OFF`\n' +
+					'┣ **Status / Bio Gate:** `OFF`\n' +
+					'┗ **Access:** Everyone can now use **Quests (Run All)**, **User RPC**, and **24/7 VC Stream** freely!',
+			},
+		],
+	});
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -3636,7 +3695,8 @@ export async function dispatchCommand(
 		name === 'genkeys' ||
 		name === 'botadmin' ||
 		name === 'panel' ||
-		name === 'keygate';
+		name === 'keygate' ||
+		name === 'offsecurity';
 
 	const keyProtected =
 		name === 'run' ||
@@ -3761,6 +3821,9 @@ export async function dispatchCommand(
 			return;
 		case 'keygate':
 			await handleKeygate(inv, res, context);
+			return;
+		case 'offsecurity':
+			await handleOffsecurity(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

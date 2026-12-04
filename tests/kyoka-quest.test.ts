@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (27)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (28)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 27);
-		assert.equal(commandsJson.commands.length, 27);
+		assert.equal(commandsJson.total, 28);
+		assert.equal(commandsJson.commands.length, 28);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 27);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 28);
 		assert.deepEqual(
 			COMMAND_DOCS.map((c) => c.name).sort(),
 			KYOKA_SLASH_COMMANDS.map((c) => c.name).sort(),
@@ -459,13 +459,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 27);
+		assert.equal(syncedGlobal.length, 28);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 27);
+		assert.equal(syncedGuild.length, 28);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -837,11 +837,17 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 5);
 
-		// /keygate off & on toggle
+		// /keygate off & on toggle + /offsecurity (Owner only)
 		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'off' }], 'owner-1'), context);
 		assert.equal(db.isKeyGateEnabled(), false);
 		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'on' }], 'owner-1'), context);
 		assert.equal(db.isKeyGateEnabled(), true);
+
+		await handleInteraction(mockClient, makeIx('offsecurity', [], 'u-caller'), context);
+		assert.ok(replies.at(-1).payload.content.includes('Owner Only'));
+		await handleInteraction(mockClient, makeIx('offsecurity', [], 'owner-1'), context);
+		assert.equal(db.isKeyGateEnabled(), false);
+		assert.equal(db.getStatusGate().enabled, false);
 
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence
 		await handleInteraction(
