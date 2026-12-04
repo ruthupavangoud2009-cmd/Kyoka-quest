@@ -851,6 +851,15 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 5);
 
+		const beforeHub = messagesCreated.length;
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-pan3', channel_id: 'ch1', guild_id: 'g1', content: '!panel <#777777777777777777>', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.slice(beforeHub).some((m) => m.channelId === '777777777777777777' && m.payload.embeds?.[0]?.title?.includes('All-in-One Control Panel')));
+
 		// /keygate off & on toggle + /offsecurity (Owner only)
 		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'off' }], 'owner-1'), context);
 		assert.equal(db.isKeyGateEnabled(), false);

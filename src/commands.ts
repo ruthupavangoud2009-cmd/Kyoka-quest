@@ -521,7 +521,8 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 					type: OPT_TYPE_STRING,
 					required: true,
 					choices: [
-						{ name: 'All Panels (RPC + Quests + VC + Store + Link)', value: 'all' },
+						{ name: 'Master Hub (1-Message All-in-One)', value: 'hub' },
+						{ name: 'All 5 Separate Panels', value: 'all' },
 						{ name: 'RPC Studio Panel', value: 'rpc' },
 						{ name: 'Quests Launcher Panel', value: 'quests' },
 						{ name: 'VC & Live Stream Panel', value: 'vc' },
@@ -2945,6 +2946,36 @@ async function handleBotAdmin(
 	});
 }
 
+function buildMasterHubPanel(): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '⚡ Kyoka Quest — All-in-One Control Panel',
+				color: 0x5865f2,
+				description:
+					'Click any button below — **no commands required!**\n\n' +
+					'┏ **🔗 Link Account:** Save your Discord token once (encrypted in DB)\n' +
+					'┣ **🎯 Quests:** Scan, Run & Claim Discord Quests automatically\n' +
+					'┣ **🎮 RPC Studio:** Set GTA6, Minecraft, Spotify, Twitch on your profile\n' +
+					'┣ **🎙️ VC & Stream:** Stay in Voice Channel 24/7 + Live Stream even offline\n' +
+					'┗ **💎 Store & Keys:** Free plan, Premium ($0.50/wk • $0.80/mo), Deposit & Balance',
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: '🔗 Link Account', custom_id: `${PANEL_BTN_PREFIX}open_link` },
+					{ type: 2, style: 1, label: '🎯 Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}welcome` },
+					{ type: 2, style: 1, label: '🎮 RPC Studio', custom_id: `${PANEL_BTN_PREFIX}open_rpc` },
+					{ type: 2, style: 1, label: '🎙️ VC & Stream', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
+					{ type: 2, style: 2, label: '💎 Store & Keys', custom_id: `${PANEL_BTN_PREFIX}open_buy` },
+				],
+			},
+		],
+	};
+}
+
 function buildQuestsChannelPanel(): ReplyPayload {
 	return {
 		embeds: [
@@ -3156,6 +3187,14 @@ async function handlePanel(
 		await handleBalance(inv, res, context);
 		return;
 	}
+	if (subAction === 'open_rpc') {
+		await res.reply({ ...buildRpcStudioPayload(defaultRpcConfig(), prefix), ephemeral: true });
+		return;
+	}
+	if (subAction === 'open_buy') {
+		await res.reply({ ...buildStoreChannelPanel(prefix), ephemeral: true });
+		return;
+	}
 
 	if (!isBotAdmin(inv.caller.id, context)) {
 		await res.reply({
@@ -3165,10 +3204,13 @@ async function handlePanel(
 		return;
 	}
 
-	const panelType = String(inv.args.type || 'all').trim().toLowerCase();
+	const panelType = String(inv.args.type || 'hub').trim().toLowerCase();
 	const targetChannelId = extractDiscordId(inv.args.channel) || inv.channelId;
 
 	const payloads: ReplyPayload[] = [];
+	if (panelType === 'hub' || panelType === 'master') {
+		payloads.push(buildMasterHubPanel());
+	}
 	if (panelType === 'rpc' || panelType === 'all') {
 		payloads.push(buildRpcStudioPayload(defaultRpcConfig(), prefix));
 	}

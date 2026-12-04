@@ -297,7 +297,7 @@ function buildArgsForCommand(
 					args.type = p.toLowerCase();
 				}
 			}
-			if (!args.type) args.type = 'all';
+			if (!args.type) args.type = 'hub';
 			return { commandName: 'panel', args };
 		}
 		case 'keygate':
