@@ -418,6 +418,7 @@ function makeMessageResponder(
 				? { components: payload.components }
 				: {}),
 			...(payload.files !== undefined ? { files: payload.files } : {}),
+			...(payload.flags !== undefined ? { flags: payload.flags } : {}),
 		};
 		if (message?.guild_id) {
 			body.message_reference = {
@@ -451,6 +452,7 @@ function makeMessageResponder(
 						? { components: payload.components }
 						: {}),
 					...(payload.files !== undefined ? { files: payload.files } : {}),
+					...(payload.flags !== undefined ? { flags: payload.flags } : {}),
 				});
 			} else {
 				await sendClean(payload);

@@ -607,47 +607,47 @@ export function buildModuleHelpEmbed(params: {
 	).length;
 
 	if (mod.key === 'overview') {
+		const p = params.prefix;
 		return {
 			title: `⚡ Kyoka Quest — Hub (${COMMAND_DOCS.length} Commands)`,
-			color: mod.color,
-			description:
-				`┏ **Creator:** <@1505515188991033409> • **Ping:** ${params.pingMs ?? 1}ms\n` +
-				`┣ **Dual Input:** Slash (\`/\`) **&** Prefix (\`${params.prefix}\` or \`@mention\`) • **Active Quests:** ${activeRunning}\n` +
-				`┗ **RPC:** ${describeRpcConfig(params.rpcConfig)}`,
-			fields: [
-				{
-					name: '🎯 Quests & Rewards',
-					value: '`/welcome` • `/quests` • `/run` • `/claim` • `/countdown` • `/quest-info`',
-					inline: true,
-				},
-				{
-					name: '🎮 RPC & 24/7 Online / VC',
-					value: '`/rpc` *(Your Profile)* • `/vc` *(Stay in VC + Stream)* • `/myacconline` *(7d Green Dot)*',
-					inline: true,
-				},
-				{
-					name: '💎 Store & Crypto',
-					value: '`/buy` *(Free/LTC)* • `/redeem` • `/deposit` • `/balance` • `/transfer`',
-					inline: true,
-				},
-				{
-					name: '🔐 Tokens & Utility',
-					value: '`/link` • `/unlink` • `/profile` *(Plan Badge)* • `/ping` • `/stats` • `/help`',
-					inline: true,
-				},
-				{
-					name: '👑 Owner & Panels',
-					value: `\`/panel\` (\`${params.prefix}panel rpc/vc #chan\`) • \`/freeaccess24\` • \`/freeforall\` • \`/genkeys\` • \`/botadmin\` • \`/offsecurity\` • \`/setlimit\``,
-					inline: false,
-				},
-				{
-					name: '🔗 Bot Permissions',
-					value: `Missing \`/\` commands in another server? [Re-invite with applications.commands](${inviteUrl})`,
-					inline: false,
-				},
-			],
+			color: 0x8b5cf6,
+			description: [
+				`**🤖 KYOKA QUESTER**`,
+				`-# Hey there, here's everything I can do • Ping: **${params.pingMs ?? 1}ms** • Creator: <@1505515188991033409>`,
+				``,
+				`🔗 **Token**`,
+				`\`/link\`  \`${p}link\` — Link your Discord user token *(AES-256 saved)*`,
+				`\`/unlink\`  \`${p}unlink\` — Remove your saved token`,
+				`\`/status\`  \`${p}status\` — Check token & connection status`,
+				``,
+				`🎮 **Quests**`,
+				`\`/quests\`  \`${p}quests\` — View all your quests & live progress`,
+				`\`/run\`  \`${p}run\` — Complete 1 quest or all at once ✨ *Premium*`,
+				`\`/claim\`  \`${p}claim\` — Claim completed quest rewards`,
+				`\`/countdown\`  \`${p}countdown\` — Live quest completion timers`,
+				``,
+				`⚡ **RPC & 24/7 Voice**`,
+				`\`/rpc\`  \`${p}rpc\` — Set GTA6, Minecraft, Spotify, Twitch RPC`,
+				`\`/vc\`  \`${p}vc\` — Stay in Voice Channel 24/7 + Live Stream`,
+				`\`/myacconline\`  \`${p}myacconline 7days\` — Keep green online dot 24/7`,
+				`\`/ownerrpc\`  \`${p}ownerrpc\` — Flagship Kyoka Quester RPC *(owner)*`,
+				``,
+				`✨ **Store & Premium**`,
+				`\`/buy\`  \`${p}buy\` — Free 24h, Premium & LTC Auto-Check`,
+				`\`/redeem\`  \`${p}redeem\` — Redeem & stack license keys (+days)`,
+				`\`/resellerpannel\`  \`${p}resellerpannel\` — Custom Server Store *(reseller)*`,
+				``,
+				`🛠️ **Utility & Owner**`,
+				`\`/ping\`  \`${p}ping\` — Check bot latency & health`,
+				`\`/botinfo\`  \`${p}botinfo\` — Bot profile, avatar, banner & DB status`,
+				`\`/hca\`  \`${p}hca\` — Full list of all ${COMMAND_DOCS.length} commands`,
+				`\`/panel\`  \`${p}panel all #chan\` — Deploy interactive Glass Box panels *(admin)*`,
+				``,
+				`-# 🌐 Active Quests: **${activeRunning}**  ·  Prefix: \`${p}\`  ·  [Add Bot](${inviteUrl})`,
+				`-# Developed By **Kyoka**`,
+			].join('\n'),
 			footer: {
-				text: `Select any module from the dropdown below • Interval: ${params.intervalMinutes}m`,
+				text: `Select any category from the dropdown below • Interval: ${params.intervalMinutes}m`,
 			},
 		};
 	}

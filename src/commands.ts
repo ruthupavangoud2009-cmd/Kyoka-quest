@@ -844,7 +844,10 @@ export interface ReplyPayload {
 	components?: any[];
 	files?: { name: string; data: string | Buffer | Uint8Array; contentType?: string }[];
 	ephemeral?: boolean;
+	flags?: number;
 }
+
+const MSG_FLAG_COMPONENTS_V2 = 1 << 15; // 32768
 
 export interface CommandResponder {
 	reply: (payload: ReplyPayload) => Promise<void>;
@@ -971,7 +974,8 @@ function filterPayload(
 		out.components = payload.components;
 	}
 	if (payload.files !== undefined) out.files = payload.files;
-	if (payload.ephemeral) out.flags = MSG_FLAG_EPHEMERAL;
+	const mergedFlags = Number(payload.flags || 0) | (payload.ephemeral ? MSG_FLAG_EPHEMERAL : 0);
+	if (mergedFlags > 0) out.flags = mergedFlags;
 	return out;
 }
 
@@ -985,8 +989,10 @@ function makeInteractionResponder(
 ): CommandResponder {
 	let acked = false;
 	let deferred = false;
-	const withEph = (clean: Record<string, any>) =>
-		forceEphemeral ? { ...clean, flags: MSG_FLAG_EPHEMERAL } : clean;
+	const withEph = (clean: Record<string, any>) => {
+		if (!forceEphemeral) return clean;
+		return { ...clean, flags: Number(clean.flags || 0) | MSG_FLAG_EPHEMERAL };
+	};
 
 	return {
 		reply: async (payload) => {
@@ -1162,6 +1168,51 @@ async function handleHelp(
 	});
 }
 
+function buildV2ContainerPanel(opts: {
+	accentColor?: number;
+	header: string;
+	thumbnailUrl?: string;
+	sections: string[];
+	actionRows?: any[];
+	footer?: string;
+	ephemeral?: boolean;
+}): ReplyPayload {
+	const children: any[] = [];
+	if (opts.thumbnailUrl) {
+		children.push({
+			type: 9,
+			components: [{ type: 10, content: opts.header }],
+			accessory: { type: 11, media: { url: opts.thumbnailUrl } },
+		});
+	} else {
+		children.push({ type: 10, content: opts.header });
+	}
+	for (const sec of opts.sections) {
+		children.push({ type: 14, divider: true, spacing: 1 });
+		children.push({ type: 10, content: sec });
+	}
+	if (opts.actionRows && opts.actionRows.length > 0) {
+		children.push({ type: 14, divider: true, spacing: 1 });
+		for (const row of opts.actionRows) {
+			children.push(row);
+		}
+	}
+	if (opts.footer) {
+		children.push({ type: 14, divider: true, spacing: 1 });
+		children.push({ type: 10, content: opts.footer });
+	}
+	return {
+		flags: MSG_FLAG_COMPONENTS_V2 | (opts.ephemeral ? MSG_FLAG_EPHEMERAL : 0),
+		components: [
+			{
+				type: 17,
+				accent_color: opts.accentColor ?? 0x8b5cf6,
+				components: children,
+			},
+		],
+	};
+}
+
 async function handlePing(
 	_inv: CommandInvocation,
 	res: CommandResponder,
@@ -1176,30 +1227,38 @@ async function handlePing(
 	);
 	const stats = context.db.getStats();
 	const prefix = context.db.getPrefix();
-	const rpcCfg = context.db.getRpcConfig();
+	const wsStatus = context.runtime.discordConnected ? 'Connected' : 'Reconnecting';
+	const avatarUrl = getPublicAssetUrl('kyoka-avatar.jpg');
 
-	await res.editReply({
-		embeds: [
-			{
-				title: '⚡ Kyoka Quest — Online 24/7',
-				color: 0x57f287,
-				fields: [
-					{ name: 'REST Latency', value: `${latencyMs}ms`, inline: true },
-					{
-						name: 'Gateway',
-						value: context.runtime.discordConnected ? 'Connected' : 'Reconnecting',
-						inline: true,
-					},
-					{ name: 'Uptime', value: formatDuration(uptimeSecs), inline: true },
-					{ name: 'Prefix', value: `\`${prefix}\``, inline: true },
-					{ name: 'Database', value: stats.db_engine.toUpperCase(), inline: true },
-					{ name: 'Scan Interval', value: `${context.db.getCheckIntervalMinutes()}m`, inline: true },
-					{ name: 'RPC Presence', value: describeRpcConfig(rpcCfg), inline: false },
-					{ name: 'Task Status', value: context.runtime.currentTask, inline: false },
-				],
-			},
-		],
-	});
+	await res.editReply(
+		buildV2ContainerPanel({
+			accentColor: 0x57f287,
+			thumbnailUrl: avatarUrl,
+			header: [
+				`**⚡ Latency Check**`,
+				`-# ${context.runtime.discordConnected ? 'Solid connection, all good' : 'Reconnecting to Discord Gateway...'}`,
+			].join('\n'),
+			sections: [
+				[
+					`ℹ️ **Gateway** — \`${wsStatus}\``,
+					`🚀 **REST Round-trip** — \`${latencyMs}ms\``,
+					`⏱️ **Uptime** — \`${formatDuration(uptimeSecs)}\`  ·  🗄️ ${formatDbBadge(context.db)}`,
+				].join('\n'),
+				`✅ **All systems nominal**  ·  \`${stats.configured_accounts}\` linked account(s)`,
+			],
+			actionRows: [
+				{
+					type: 1,
+					components: [
+						{ type: 2, style: 3, label: '🔄 Refresh', custom_id: `${MENU_CUSTOM_ID_PREFIX}ping` },
+						{ type: 2, style: 1, label: '⚡ Bot Info', custom_id: `${MENU_CUSTOM_ID_PREFIX}botinfo` },
+						{ type: 2, style: 2, label: '📚 Help Hub', custom_id: `${HELP_TAB_PREFIX}overview` },
+					],
+				},
+			],
+			footer: `-# Prefix: \`${prefix}\`  ·  Developed By **Kyoka**`,
+		}),
+	);
 }
 
 function uiBox(title: string, lines: string[]): string {
@@ -3323,21 +3382,29 @@ async function handleBotAdmin(
 }
 
 function buildMasterHubPanel(): ReplyPayload {
-	return {
-		embeds: [
-			{
-				title: '⚡ Kyoka Quest — All-in-One Control Panel',
-				color: 0x5865f2,
-				description:
-					'Click any button below — **no commands required!**\n\n' +
-					'┏ **🔗 Link Account:** Save your Discord token once (encrypted in DB)\n' +
-					'┣ **🎯 Quests:** Scan, Run & Claim Discord Quests automatically\n' +
-					'┣ **🎮 RPC Studio:** Set GTA6, Minecraft, Spotify, Twitch on your profile\n' +
-					'┣ **🎙️ VC & Stream:** Stay in Voice Channel 24/7 + Live Stream even offline\n' +
-					'┗ **💎 Store & Keys:** Free plan, Premium ($0.50/wk • $0.80/mo), Deposit & Balance',
-			},
+	return buildV2ContainerPanel({
+		accentColor: 0x8b5cf6,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🤖 KYOKA QUESTER**`,
+			`-# All-in-One Control Panel — click any button below!`,
+		].join('\n'),
+		sections: [
+			[
+				`🔗 **Token & Account**`,
+				`Save your Discord user token once *(AES-256 encrypted in Supabase)*`,
+				``,
+				`🎮 **Quests & Auto-Pilot**`,
+				`Scan, Run & Claim Discord Quests with live countdowns`,
+				``,
+				`⚡ **RPC & 24/7 Voice**`,
+				`Set GTA6 / Kyoka Quester RPC & stay in Voice Channel 24/7`,
+				``,
+				`✨ **Store & Keys**`,
+				`Free 24h access, Premium keys *(stackable)* & LTC Auto-Check`,
+			].join('\n'),
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
@@ -3345,54 +3412,64 @@ function buildMasterHubPanel(): ReplyPayload {
 					{ type: 2, style: 1, label: '🎯 Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}welcome` },
 					{ type: 2, style: 1, label: '🎮 RPC Studio', custom_id: `${PANEL_BTN_PREFIX}open_rpc` },
 					{ type: 2, style: 1, label: '🎙️ VC & Stream', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
+				],
+			},
+			{
+				type: 1,
+				components: [
 					{ type: 2, style: 2, label: '💎 Store & Keys', custom_id: `${PANEL_BTN_PREFIX}open_buy` },
+					{ type: 2, style: 2, label: '🏅 Check Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
+					{ type: 2, style: 2, label: '📡 Ping', custom_id: `${MENU_CUSTOM_ID_PREFIX}ping` },
 				],
 			},
 		],
-	};
+		footer: `-# 🌐 24/7 Cloud Engine  ·  Developed By **Kyoka**`,
+	});
 }
 
 function buildQuestsChannelPanel(): ReplyPayload {
-	return {
-		embeds: [
-			{
-				title: '🎯 Kyoka Quest — Self-Service Quests Panel',
-				color: 0x57f287,
-				description:
-					'Use the buttons below — **no commands needed!**\n' +
-					'• **1.** Click **🔗 Link Token** once (saved permanently in database)\n' +
-					'• **2.** Click **🔍 Scan Quests** to pick 1 quest or **🚀 Run All** *(Premium)*\n' +
-					'• **3.** Click **🎁 Claim Rewards** or **⏱️ Live Countdown** anytime',
-			},
+	return buildV2ContainerPanel({
+		accentColor: 0x57f287,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🎯 KYOKA QUESTS PANEL**`,
+			`-# Self-Service Quest Solver — no commands needed!`,
+		].join('\n'),
+		sections: [
+			[
+				`**1.** Click **🔗 Link Token** once *(saved permanently in database)*`,
+				`**2.** Click **🔍 Scan Quests** to pick 1 quest or **🚀 Run All** ✨ *Premium*`,
+				`**3.** Click **🎁 Claim Rewards** or **⏱️ Countdown** anytime`,
+			].join('\n'),
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
 					{ type: 2, style: 1, label: '🔗 Link Token', custom_id: `${PANEL_BTN_PREFIX}open_link` },
 					{ type: 2, style: 3, label: '🔍 Scan Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}quests` },
 					{ type: 2, style: 3, label: '🚀 Run All Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}run` },
-					{ type: 2, style: 2, label: '🎁 Claim Rewards', custom_id: `${MENU_CUSTOM_ID_PREFIX}claim` },
+					{ type: 2, style: 2, label: '🎁 Claim', custom_id: `${MENU_CUSTOM_ID_PREFIX}claim` },
 					{ type: 2, style: 2, label: '⏱️ Countdown', custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown` },
 				],
 			},
 		],
-	};
+		footer: `-# ⚡ Auto-DM on Quest Completion  ·  Developed By **Kyoka**`,
+	});
 }
 
 function buildVcChannelPanel(prefix: string): ReplyPayload {
-	return {
-		embeds: [
-			{
-				title: '🎙️ Kyoka Voice & Live Stream Panel',
-				color: 0x9b59b6,
-				description:
-					'Keep your linked Discord account in any Voice Channel 24/7 with **Live Stream (`op: 18`)**!\n' +
-					'Click **🎙️ Join & Stream VC** below and enter your Voice Channel ID — no commands required.',
-				footer: { text: `Or use ${prefix}vc <channel_id> stream` },
-			},
+	return buildV2ContainerPanel({
+		accentColor: 0x9b59b6,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🎙️ KYOKA 24/7 VOICE & STREAM**`,
+			`-# Stay in Voice Channel 24/7 with Live Stream even while offline`,
+		].join('\n'),
+		sections: [
+			`Select a quick action from the dropdown or click a button below — or use \`${prefix}vc <channel_id> stream\`.`,
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
@@ -3416,26 +3493,28 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 				components: [
 					{ type: 2, style: 3, label: '🎙️ Join & Stream VC', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
 					{ type: 2, style: 1, label: '🔴 Toggle Stream', custom_id: `${VC_BTN_PREFIX}stream` },
-					{ type: 2, style: 2, label: '🔇 Toggle Mute', custom_id: `${VC_BTN_PREFIX}mute` },
-					{ type: 2, style: 2, label: '🎧 Toggle Deafen', custom_id: `${VC_BTN_PREFIX}deaf` },
-					{ type: 2, style: 4, label: '🚪 Leave VC', custom_id: `${VC_BTN_PREFIX}leave` },
+					{ type: 2, style: 2, label: '🔇 Mute', custom_id: `${VC_BTN_PREFIX}mute` },
+					{ type: 2, style: 2, label: '🎧 Deafen', custom_id: `${VC_BTN_PREFIX}deaf` },
+					{ type: 2, style: 4, label: '🚪 Leave', custom_id: `${VC_BTN_PREFIX}leave` },
 				],
 			},
 		],
-	};
+		footer: `-# 🎙️ Auto-Reconnect Watchdog Active  ·  Developed By **Kyoka**`,
+	});
 }
 
 function buildBadgesChannelPanel(): ReplyPayload {
-	return {
-		embeds: [
-			{
-				title: '🏅 Kyoka Discord Badges & Plan Inspector',
-				color: 0xf1c40f,
-				description:
-					'Check Discord profile badges (**Staff**, **Partner**, **HypeSquad**, **Bug Hunter**, **Early Supporter**, **Verified Dev**, **Active Dev**) and **Kyoka Plan** (`👑 PREMIUM` / `🎁 FREE`).',
-			},
+	return buildV2ContainerPanel({
+		accentColor: 0xf1c40f,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🏅 KYOKA BADGES & PLAN INSPECTOR**`,
+			`-# Inspect Discord profile flags & Kyoka subscription status`,
+		].join('\n'),
+		sections: [
+			`Detects **Staff**, **Partner**, **HypeSquad**, **Bug Hunter**, **Early Supporter**, **Verified Dev**, **Active Dev**, plus \`👑 PREMIUM\` / \`🎁 FREE\` plans.`,
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
@@ -3444,21 +3523,22 @@ function buildBadgesChannelPanel(): ReplyPayload {
 				],
 			},
 		],
-	};
+		footer: `-# 🔍 Instant Profile Lookup  ·  Developed By **Kyoka**`,
+	});
 }
 
 function buildLinkChannelPanel(): ReplyPayload {
-	return {
-		embeds: [
-			{
-				title: '🔐 Kyoka Account Link Panel',
-				color: 0x1abc9c,
-				description:
-					'Link your Discord account **once** — it is AES-256-GCM encrypted and saved permanently in the database across restarts.\n' +
-					'Required for User Quests, User RPC, and 24/7 Voice Channel Streaming.',
-			},
+	return buildV2ContainerPanel({
+		accentColor: 0x1abc9c,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🔐 KYOKA ACCOUNT LINK PANEL**`,
+			`-# Link once — AES-256-GCM encrypted & persisted in Supabase`,
+		].join('\n'),
+		sections: [
+			`Required for **Auto Quests**, **User RPC**, and **24/7 Voice Streaming**. Your token is stored encrypted and remembered across restarts.`,
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
@@ -3468,23 +3548,34 @@ function buildLinkChannelPanel(): ReplyPayload {
 				],
 			},
 		],
-	};
+		footer: `-# 🔒 End-to-End Encrypted Storage  ·  Developed By **Kyoka**`,
+	});
 }
 
 function buildStoreChannelPanel(prefix: string): ReplyPayload {
 	const base = buildBuyPanelPayload(prefix);
-	const row2 = {
-		type: 1,
-		components: [
-			{ type: 2, style: 2, label: '🔑 Redeem Key', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
-			{ type: 2, style: 2, label: '💳 Deposit Wallet', custom_id: `${PANEL_BTN_PREFIX}deposit` },
-			{ type: 2, style: 2, label: '💰 My Balance', custom_id: `${PANEL_BTN_PREFIX}balance` },
+	const embedDesc = base.embeds?.[0]?.description || 'Choose your **Kyoka Quest** plan below:';
+	return buildV2ContainerPanel({
+		accentColor: 0x5865f2,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**💎 KYOKA QUEST STORE & KEYS**`,
+			`-# Instant activation via Free 24h Gate, Wallet Balance, or LTC Auto-Check`,
+		].join('\n'),
+		sections: [embedDesc],
+		actionRows: [
+			...(base.components || []),
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: '🔑 Redeem Key (+Stack Days)', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
+					{ type: 2, style: 2, label: '💳 Deposit Wallet', custom_id: `${PANEL_BTN_PREFIX}deposit` },
+					{ type: 2, style: 2, label: '💰 My Balance', custom_id: `${PANEL_BTN_PREFIX}balance` },
+				],
+			},
 		],
-	};
-	return {
-		...base,
-		components: [...(base.components || []), row2],
-	};
+		footer: `-# ✨ Stackable Keys  ·  Developed By **Kyoka**`,
+	});
 }
 
 async function handlePanel(
@@ -4298,23 +4389,22 @@ async function handleResellerPanel(
 	await context.db.flushPostgres();
 
 	const prefix = context.db.getPrefix();
-	const panelPayload: ReplyPayload = {
-		embeds: [
-			{
-				title: '🏪 Kyoka Quest — Official Server Store',
-				color: 0xe67e22,
-				description:
-					'Choose your plan below — click any button privately (**only you can see your reply**):\n\n' +
-					`┏ **🎁 Free Access (24h):** Keep \`${freeTag}\` in your Status/Bio (1 quest at a time)\n` +
-					`┣ **⚡ 7 Days Premium:** \`$${price7d.toFixed(2)}\` (Run ALL quests + RPC + 24/7 VC)\n` +
-					`┣ **👑 1 Month Premium:** \`$${price1m.toFixed(2)}\` (Run ALL quests + RPC + 24/7 VC)\n` +
-					`┗ **🪙 Pay via LTC:** \`${ltcAddress || 'Ask server reseller'}\``,
-				footer: {
-					text: `After paying LTC, click Enter TXID & Verify | Or /redeem <key>`,
-				},
-			},
+	const panelPayload: ReplyPayload = buildV2ContainerPanel({
+		accentColor: 0xe67e22,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🏪 KYOKA QUEST — OFFICIAL SERVER STORE**`,
+			`-# Choose your plan below — replies are private (only you see them)`,
+		].join('\n'),
+		sections: [
+			[
+				`🎁 **Free Access (24h)** — Keep \`${freeTag}\` in Status/Bio *(1 quest at a time)*`,
+				`⚡ **7 Days Premium** — \`$${price7d.toFixed(2)}\` *(All Quests + RPC + 24/7 VC)*`,
+				`👑 **1 Month Premium** — \`$${price1m.toFixed(2)}\` *(All Quests + RPC + 24/7 VC)*`,
+				`🪙 **LTC Payout:** \`${ltcAddress || 'Ask server reseller'}\``,
+			].join('\n'),
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
@@ -4325,7 +4415,8 @@ async function handleResellerPanel(
 				],
 			},
 		],
-	};
+		footer: `-# ⚡ Auto-Check LTC & Stackable Keys  ·  Developed By **Kyoka**`,
+	});
 
 	const targetChan = extractDiscordId(inv.args.channel) || inv.channelId;
 	if (client?.api?.channels?.createMessage && inv.source === 'slash') {
