@@ -399,6 +399,25 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Saves your LTC address in PostgreSQL/SQLite. Buyers pay to this address and submit their TXID to verify & activate Premium instantly.',
 		ownerOnly: true,
 	},
+	{
+		name: 'ownerrpc',
+		category: 'Owner Only',
+		usage: '/ownerrpc [status]',
+		prefixUsage: '{prefix}ownerrpc [online|idle|dnd|off]',
+		summary: 'Owner-only: set flagship "Kyoka Quester" RPC using the bot avatar & banner',
+		details:
+			'Fetches the bot live Avatar & Banner from Discord and applies the signature "Kyoka Quester" Rich Presence to your account.',
+		ownerOnly: true,
+	},
+	{
+		name: 'botinfo',
+		category: 'Quests & Status',
+		usage: '/botinfo',
+		prefixUsage: '{prefix}botinfo',
+		summary: 'Show premium Box UI bot profile, avatar, banner, DB & live stats',
+		details:
+			'Displays the bot Avatar, Banner, Supabase PostgreSQL status, active Quest/VC/RPC workers, and bot invite link.',
+	},
 ];
 
 interface ModuleMeta {

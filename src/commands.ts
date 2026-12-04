@@ -767,6 +767,30 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'ownerrpc',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: set flagship "Kyoka Quester" RPC using the bot avatar & banner',
+			options: [
+				{
+					name: 'status',
+					description: 'Online status or off to disable',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'Do Not Disturb (dnd)', value: 'dnd' },
+						{ name: 'Online', value: 'online' },
+						{ name: 'Idle', value: 'idle' },
+						{ name: 'Off (disable)', value: 'off' },
+					],
+				},
+			],
+		},
+		{
+			name: 'botinfo',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Show premium Box UI bot profile, avatar, banner, DB & live stats',
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -1178,6 +1202,20 @@ async function handlePing(
 	});
 }
 
+function uiBox(title: string, lines: string[]): string {
+	return [
+		`╭─── **${title}** ───`,
+		...lines.map((line) => `│ ${line}`),
+		`╰────────────────────────`,
+	].join('\n');
+}
+
+function formatDbBadge(db: KyokaDatabase): string {
+	if (db.pgEnabled) return '🟢 **Supabase PostgreSQL** (`Synced`)';
+	if (db.pgError) return `🔴 **Local SQLite** (\`PG Err: ${db.pgError.slice(0, 45)}\`)`;
+	return `🟡 **Local ${db.engine.toUpperCase()}**`;
+}
+
 async function handleStats(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -1234,19 +1272,15 @@ async function handleStats(
 			{
 				title: '📊 Kyoka Quest — Persistent Stats & History',
 				color: 0x5865f2,
+				description: uiBox('✨ Live System Telemetry', [
+					`🏆 **Completed Quests:** \`${stats.total_quests_completed}\` • 🔄 **Cycles:** \`${stats.total_cycles}\``,
+					`🔑 **Saved Accounts:** \`${stats.configured_accounts}\` • ⏱️ **Interval:** \`${context.db.getCheckIntervalMinutes()}m\``,
+					`⚡ **Auto-Claim:** \`${context.db.getAutoClaim() ? 'ON' : 'OFF'}\` • 🧩 **Excluded:** \`${context.db.getIncludeExcluded() ? 'ON' : 'OFF'}\``,
+					`🗄️ **Database:** ${formatDbBadge(context.db)}`,
+				]),
 				fields: [
-					{ name: 'Completed Quests', value: String(stats.total_quests_completed), inline: true },
-					{ name: 'Total Cycles', value: String(stats.total_cycles), inline: true },
-					{ name: 'Saved Accounts', value: String(stats.configured_accounts), inline: true },
 					{
-						name: 'Auto-Claim / Excluded',
-						value: `${context.db.getAutoClaim() ? 'ON' : 'OFF'} / ${context.db.getIncludeExcluded() ? 'ON' : 'OFF'}`,
-						inline: true,
-					},
-					{ name: 'Interval', value: `${context.db.getCheckIntervalMinutes()}m`, inline: true },
-					{ name: 'DB Engine', value: stats.db_engine.toUpperCase(), inline: true },
-					{
-						name: `Quest History (${allHistory.length} saved • Page ${safePage}/${totalPages})`,
+						name: `📜 Quest History (${allHistory.length} saved • Page ${safePage}/${totalPages})`,
 						value: recentLines,
 						inline: false,
 					},
@@ -1664,14 +1698,16 @@ async function handleWelcome(
 	await res.editReply({
 		embeds: [
 			{
-				title: `👋 Welcome to Kyoka Quest, @${inv.caller.username}!`,
+				title: `⚡ Welcome to Kyoka Quest, @${inv.caller.username}!`,
 				color: 0x5865f2,
-				description:
-					`Your 24/7 Discord Quest & Rich Presence Launcher.\n` +
-					`**Prefix:** \`${prefix}\` • **Slash:** \`/\` • **RPC:** ${describeRpcConfig(rpcCfg)}\n` +
-					(gate.enabled
-						? `🔓 **Bio/Status Gate:** Active (\`${gate.requiredText}\` in ${gate.matchScope})\n`
-						: ''),
+				description: uiBox('💎 24/7 Quest, VC & RPC Launcher', [
+					`⌨️ **Prefix:** \`${prefix}\` • **Slash:** \`/\``,
+					`🎮 **RPC:** ${describeRpcConfig(rpcCfg)}`,
+					`🗄️ **Database:** ${formatDbBadge(context.db)}`,
+					...(gate.enabled
+						? [`🔓 **Free Gate:** \`${gate.requiredText}\` *(${gate.matchScope})*`]
+						: []),
+				]),
 				fields: [
 					{
 						name: '🎯 Quest Selector & Live Queue',
@@ -2880,13 +2916,19 @@ async function handleBuy(
 						{
 							type: 2,
 							style: 3,
-							label: '🔍 Enter TXID & Verify',
+							label: '⚡ Auto-Check Payment',
+							custom_id: `${BUY_BTN_PREFIX}check_ltc:${tag}`,
+						},
+						{
+							type: 2,
+							style: 1,
+							label: '🔍 Enter TXID',
 							custom_id: `${BUY_BTN_PREFIX}tx_modal:${tag}`,
 						},
 						{
 							type: 2,
 							style: 1,
-							label: `💳 Pay $${priceUsd.toFixed(2)} w/ Balance`,
+							label: `💳 $${priceUsd.toFixed(2)} Balance`,
 							custom_id: `${BUY_BTN_PREFIX}pay_bal:${tag}`,
 						},
 						{
@@ -3026,9 +3068,16 @@ async function handleRedeem(
 		ephemeral: true,
 		embeds: [
 			{
-				title: '✅ Key Redeemed Successfully!',
+				title: result.stacked
+					? '✅ Key Stacked & Extended Successfully!'
+					: '✅ Key Redeemed Successfully!',
 				color: 0x57f287,
-				description: `**Plan:** ${planName}\n**Expires:** <t:${expTs}:F> (<t:${expTs}:R>)\n**Key:** \`${result.key.key_code}\` *(now consumed)*`,
+				description: uiBox('🔑 License Activation', [
+					`💎 **Plan:** ${planName}`,
+					`➕ **Added:** \`+${Math.round(result.key.duration_hours / 24)} day(s)\` ${result.stacked ? '*(Stacked onto existing balance!)*' : '*(New activation)*'}`,
+					`⏳ **Expires:** <t:${expTs}:F> (<t:${expTs}:R>)`,
+					`🎫 **Key:** \`${result.key.key_code}\` *(now consumed)*`,
+				]),
 			},
 		],
 	});
@@ -4292,6 +4341,149 @@ async function handleResellerPanel(
 	await res.reply(panelPayload);
 }
 
+async function fetchBotBrandingAssets(
+	client: any,
+	context: CommandRuntimeContext,
+): Promise<{ botId: string; username: string; avatarUrl?: string; bannerUrl?: string }> {
+	const fallbackId = context.applicationId || '';
+	let userObj: any = null;
+	try {
+		if (client?.rest?.get) {
+			userObj = await client.rest.get('/users/@me');
+		}
+	} catch {
+		// Ignore REST failure in offline/mock environments
+	}
+	const botId = String(userObj?.id || fallbackId);
+	const username = String(userObj?.username || 'Kyoka Quester');
+	const avatarHash = userObj?.avatar ? String(userObj.avatar) : '';
+	const bannerHash = userObj?.banner ? String(userObj.banner) : '';
+	const avatarUrl =
+		botId && avatarHash
+			? `https://cdn.discordapp.com/avatars/${botId}/${avatarHash}.${avatarHash.startsWith('a_') ? 'gif' : 'png'}?size=512`
+			: undefined;
+	const bannerUrl =
+		botId && bannerHash
+			? `https://cdn.discordapp.com/banners/${botId}/${bannerHash}.${bannerHash.startsWith('a_') ? 'gif' : 'png'}?size=1024`
+			: undefined;
+	return { botId, username, avatarUrl, bannerUrl };
+}
+
+async function handleOwnerRpc(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Access denied: this command is restricted to Kyoka Quest owners.',
+		});
+		return;
+	}
+
+	if (inv.source === 'slash') {
+		await res.defer(true);
+	}
+
+	const rawStatus = String(inv.args.status || 'dnd').trim().toLowerCase();
+	const isOff = rawStatus === 'off' || rawStatus === 'disable' || rawStatus === 'stop';
+	const status = normalizeOnlineStatus(rawStatus) || 'dnd';
+	const branding = await fetchBotBrandingAssets(client, context);
+
+	const next: RpcConfig = isOff
+		? { ...defaultRpcConfig(), enabled: false, mode: 'off', target: 'user', status: 'online' }
+		: {
+				enabled: true,
+				mode: 'game',
+				status,
+				target: 'user',
+				preset: 'kyoka_quester_owner',
+				applicationId: branding.botId || '1445160676522856458',
+				name: 'Kyoka Quester',
+				details: '⚡ 24/7 Auto Quest • VC • RPC Engine',
+				state: '👑 Owner Edition • All Systems OP',
+				largeImageUrl: branding.avatarUrl,
+				largeImageText: `${branding.username} • Bot Avatar`,
+				smallImageUrl: branding.bannerUrl || branding.avatarUrl,
+				smallImageText: branding.bannerUrl ? 'Kyoka Quester • Bot Banner' : '👑 Owner Verified',
+				startTimestamp: Date.now(),
+				buttons: [
+					{ label: '⚡ Kyoka Quester', url: 'https://discord.com' },
+					{ label: '✨ 24/7 Quest Bot', url: 'https://discord.com' },
+				],
+				updatedAt: new Date().toISOString(),
+			};
+
+	context.db.setUserRpcConfig(inv.caller.id, next);
+	const savedToken = context.db.getUserToken(inv.caller.id);
+	if (savedToken && context.applyUserRpc) {
+		try {
+			await context.applyUserRpc(inv.caller.id, next);
+		} catch {
+			// Still saved in DB even if live gateway reconnects later
+		}
+	}
+
+	await res.updateOrReply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: isOff ? '🛑 Owner RPC Disabled' : '👑 Kyoka Quester — Owner RPC Activated!',
+				color: isOff ? 0xed4245 : 0x5865f2,
+				thumbnail: branding.avatarUrl ? { url: branding.avatarUrl } : undefined,
+				image: branding.bannerUrl ? { url: branding.bannerUrl } : undefined,
+				description: isOff
+					? uiBox('💤 Presence Cleared', ['Your Owner Rich Presence has been turned off.'])
+					: uiBox('⚡ Kyoka Quester Flagship RPC', [
+							`🎮 **Name:** \`Kyoka Quester\``,
+							`📝 **Details:** \`⚡ 24/7 Auto Quest • VC • RPC Engine\``,
+							`👑 **State:** \`👑 Owner Edition • All Systems OP\``,
+							`🖼️ **Avatar Asset:** ${branding.avatarUrl ? '🟢 Bot Avatar Linked' : '⚪ Default'}`,
+							`🎨 **Banner Asset:** ${branding.bannerUrl ? '🟢 Bot Banner Linked' : '🟡 Fallback to Avatar'}`,
+							`🟢 **Status:** \`${status.toUpperCase()}\` • **Token:** ${savedToken ? '🟢 Live Applied' : '⚠️ Link token w/ /set-token'}`,
+						]),
+			},
+		],
+	});
+}
+
+async function handleBotInfo(
+	_inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	const branding = await fetchBotBrandingAssets(client, context);
+	const stats = context.db.getStats();
+	const prefix = context.db.getPrefix();
+	const memMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+	const upSec = Math.floor(process.uptime());
+	const upStr = `${Math.floor(upSec / 3600)}h ${Math.floor((upSec % 3600) / 60)}m`;
+	const inviteUrl = branding.botId
+		? `https://discord.com/oauth2/authorize?client_id=${branding.botId}&permissions=2147534848&scope=bot%20applications.commands`
+		: 'https://discord.com';
+
+	await res.reply({
+		embeds: [
+			{
+				title: `⚡ ${branding.username} — System Profile`,
+				color: 0x5865f2,
+				thumbnail: branding.avatarUrl ? { url: branding.avatarUrl } : undefined,
+				image: branding.bannerUrl ? { url: branding.bannerUrl } : undefined,
+				description: uiBox('💎 Kyoka Quest Engine', [
+					`🗄️ **Database:** ${formatDbBadge(context.db)}`,
+					`⏱️ **Uptime / RAM:** \`${upStr}\` • \`${memMb} MB\``,
+					`⌨️ **Prefix / Commands:** \`${prefix}\` • \`${KYOKA_SLASH_COMMANDS.length} Commands\``,
+					`🏆 **Quests Done:** \`${stats.total_quests_completed}\` • 🔑 **Saved Accounts:** \`${stats.configured_accounts}\``,
+					`🔗 **Invite:** [Add Bot to Server](${inviteUrl})`,
+				]),
+			},
+		],
+	});
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -4323,15 +4515,18 @@ async function handleOwner(
 					{
 						title: '👑 Kyoka Quest — Owner Control Diagnostics',
 						color: 0xf1c40f,
+						description: uiBox('⚙️ Core & Database Status', [
+							`🗄️ **Database:** ${formatDbBadge(context.db)}`,
+							`🖥️ **Node / RAM:** \`${process.version}\` / \`${memMb} MB\``,
+							`⌨️ **Prefix / Interval:** \`${prefix}\` / \`${context.db.getCheckIntervalMinutes()}m\``,
+							`⚡ **AutoClaim / Excluded:** \`${context.db.getAutoClaim() ? 'ON' : 'OFF'}\` / \`${context.db.getIncludeExcluded() ? 'ON' : 'OFF'}\``,
+						]),
 						fields: [
-							{ name: 'Node / RAM', value: `${process.version} / ${memMb} MB`, inline: true },
-							{ name: 'Prefix / Interval', value: `\`${prefix}\` / ${context.db.getCheckIntervalMinutes()}m`, inline: true },
-							{ name: 'AutoClaim / Excluded', value: `${context.db.getAutoClaim() ? 'ON' : 'OFF'} / ${context.db.getIncludeExcluded() ? 'ON' : 'OFF'}`, inline: true },
-							{ name: 'Saved Tokens', value: String(stats.configured_accounts), inline: true },
-							{ name: 'Skipped Quests', value: String(blacklisted.length), inline: true },
-							{ name: 'Banned Users', value: String(banned.length), inline: true },
-							{ name: 'Owners', value: owners.length ? owners.map((id) => `\`${id}\``).join(', ') : '_Auto_', inline: false },
-							{ name: 'Active RPC', value: describeRpcConfig(context.db.getRpcConfig()), inline: false },
+							{ name: '🔑 Saved Tokens', value: String(stats.configured_accounts), inline: true },
+							{ name: '🚫 Skipped Quests', value: String(blacklisted.length), inline: true },
+							{ name: '🔨 Banned Users', value: String(banned.length), inline: true },
+							{ name: '👑 Owners', value: owners.length ? owners.map((id) => `\`${id}\``).join(', ') : '_Auto_', inline: false },
+							{ name: '🎮 Active RPC', value: describeRpcConfig(context.db.getRpcConfig()), inline: false },
 						],
 					},
 				],
@@ -4721,7 +4916,9 @@ export async function dispatchCommand(
 		name === 'allowserver' ||
 		name === 'addreseller' ||
 		name === 'resellerpannel' ||
-		name === 'ltc';
+		name === 'ltc' ||
+		name === 'ownerrpc' ||
+		name === 'botinfo';
 
 	const keyProtected =
 		name === 'run' ||
@@ -4883,6 +5080,12 @@ export async function dispatchCommand(
 			return;
 		case 'ltc':
 			await handleLtc(inv, res, context);
+			return;
+		case 'ownerrpc':
+			await handleOwnerRpc(inv, res, context, client);
+			return;
+		case 'botinfo':
+			await handleBotInfo(inv, res, context, client);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

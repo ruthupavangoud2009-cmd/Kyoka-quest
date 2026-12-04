@@ -142,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (39)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (41)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 39);
-		assert.equal(commandsJson.commands.length, 39);
+		assert.equal(commandsJson.total, 41);
+		assert.equal(commandsJson.commands.length, 41);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -384,7 +384,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 39);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 41);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -474,13 +474,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 39);
+		assert.equal(syncedGlobal.length, 41);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 39);
+		assert.equal(syncedGuild.length, 41);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -955,7 +955,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (39 Commands)'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (41 Commands)'));
 
 		await handlePrefixMessage(
 			mockClient,
@@ -1017,6 +1017,46 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 		);
 		assert.equal(db.getUserSubscription('u-buyer-ltc')?.plan, 'premium');
+
+		// Key stacking: 7d + 7d = ~14d remaining
+		const stackKey1 = db.createLicenseKey({ plan: 'premium_7d', createdBy: 'owner-1' });
+		const stackKey2 = db.createLicenseKey({ plan: 'premium_7d', createdBy: 'owner-1' });
+		const red1 = db.redeemLicenseKey(stackKey1.key_code, 'u-stack-test');
+		assert.equal(red1.ok, true);
+		if (red1.ok) assert.equal(red1.stacked, false);
+		const red2 = db.redeemLicenseKey(stackKey2.key_code, 'u-stack-test');
+		assert.equal(red2.ok, true);
+		if (red2.ok) {
+			assert.equal(red2.stacked, true);
+			const remainingDays =
+				(new Date(red2.subscription.expires_at).getTime() - Date.now()) / (24 * 3600_000);
+			assert.ok(remainingDays >= 13.9 && remainingDays <= 14.1);
+		}
+
+		// Owner-only *ownerrpc + *botinfo
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-ownerrpc-deny', channel_id: 'ch1', guild_id: 'g1', content: '!ownerrpc', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.ok(String(messagesCreated.at(-1).payload.content || '').includes('Access denied'));
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-ownerrpc-ok', channel_id: 'ch1', guild_id: 'g1', content: '!ownerrpc dnd', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getUserRpcConfig('owner-1')?.name, 'Kyoka Quester');
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-botinfo', channel_id: 'ch1', guild_id: 'g1', content: '!botinfo', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('System Profile'));
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },

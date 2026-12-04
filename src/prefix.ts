@@ -389,6 +389,13 @@ function buildArgsForCommand(
 			}
 			return { commandName: 'resellerpannel', args };
 		}
+		case 'ownerrpc':
+		case 'kyokarpc':
+			if (!args.status && positional[0]) args.status = positional[0].toLowerCase();
+			return { commandName: 'ownerrpc', args };
+		case 'botinfo':
+		case 'about':
+			return { commandName: 'botinfo', args };
 		default:
 			return { commandName: command, args };
 	}

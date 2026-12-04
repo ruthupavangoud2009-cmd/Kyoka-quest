@@ -367,11 +367,27 @@ export class KyokaDatabase {
 				pgUrl.includes('localhost') ||
 				pgUrl.includes('127.0.0.1') ||
 				pgUrl.includes('sslmode=disable');
+			// Strip sslmode from URL when remote so pg respects ssl: { rejectUnauthorized: false } on Supabase poolers
+			let normalizedPgUrl = pgUrl;
+			if (!isLocal) {
+				try {
+					const parsed = new URL(pgUrl);
+					parsed.searchParams.delete('sslmode');
+					normalizedPgUrl = parsed.toString();
+				} catch {
+					// Keep original URL if URL parser fails
+				}
+			}
 			const pool = new PoolCtor({
-				connectionString: pgUrl,
+				connectionString: normalizedPgUrl,
 				ssl: isLocal ? false : { rejectUnauthorized: false },
 				max: 5,
+				idleTimeoutMillis: 30_000,
 				connectionTimeoutMillis: 10_000,
+			});
+			pool.on('error', (err: any) => {
+				this.pgError = err?.message || String(err);
+				console.warn('[Kyoka DB] PostgreSQL pool error:', this.pgError);
 			});
 
 			await pool.query(`
@@ -674,12 +690,14 @@ export class KyokaDatabase {
 
 			this.pgPool = pool;
 			this.pgEnabled = true;
+			this.pgError = null;
 			console.log(
 				`[Kyoka DB] PostgreSQL connected (${userRes.rows?.length ?? 0} linked user(s), ${stateRes.rows?.length ?? 0} state key(s))`,
 			);
 		} catch (err: any) {
+			this.pgError = err?.message || String(err);
 			console.warn(
-				`[Kyoka DB] PostgreSQL unavailable (${err?.message || err}); using local ${this.engine}.`,
+				`[Kyoka DB] PostgreSQL unavailable (${this.pgError}); using local ${this.engine}.`,
 			);
 		}
 	}
@@ -1936,7 +1954,9 @@ export class KyokaDatabase {
 	redeemLicenseKey(
 		keyCode: string,
 		discordUserId: string,
-	): { ok: true; subscription: UserSubscriptionRecord; key: LicenseKeyRecord } | { ok: false; reason: string } {
+	):
+		| { ok: true; subscription: UserSubscriptionRecord; key: LicenseKeyRecord; stacked: boolean }
+		| { ok: false; reason: string } {
 		const code = keyCode.trim().toUpperCase();
 		const key = this.getLicenseKey(code);
 		if (!key) return { ok: false, reason: 'Invalid license key.' };
@@ -1948,8 +1968,17 @@ export class KyokaDatabase {
 		}
 		const now = new Date();
 		const nowIso = now.toISOString();
-		const expiresIso = new Date(now.getTime() + key.duration_hours * 3600_000).toISOString();
-		const subPlan: 'free' | 'premium' = key.plan === 'free_24h' ? 'free' : 'premium';
+		const keySubPlan: 'free' | 'premium' = key.plan === 'free_24h' ? 'free' : 'premium';
+		const existingSub = this.getUserSubscription(discordUserId);
+		const canStack =
+			Boolean(existingSub && existingSub.active) &&
+			(existingSub!.plan === 'premium' || existingSub!.plan === keySubPlan);
+		const subPlan: 'free' | 'premium' =
+			existingSub && existingSub.active && existingSub.plan === 'premium' ? 'premium' : keySubPlan;
+		const baseTimeMs = canStack
+			? Math.max(now.getTime(), new Date(existingSub!.expires_at).getTime())
+			: now.getTime();
+		const expiresIso = new Date(baseTimeMs + key.duration_hours * 3600_000).toISOString();
 
 		if (this.engine === 'sqlite' && this.sqliteDb) {
 			this.sqliteDb
@@ -1999,6 +2028,7 @@ export class KyokaDatabase {
 		this.writeJsonSnapshot();
 		return {
 			ok: true,
+			stacked: canStack,
 			key: { ...key, redeemed_by: discordUserId, redeemed_at: nowIso, expires_at: expiresIso },
 			subscription: {
 				discord_user_id: discordUserId,
