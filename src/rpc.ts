@@ -73,6 +73,21 @@ export const RPC_PRESETS: Record<
 	string,
 	{ label: string; description: string; config: Partial<RpcConfig> }
 > = {
+	kyoka_quester: {
+		label: 'Kyoka Quester',
+		description: 'Playing Kyoka Quester — Auto Quest & RPC',
+		config: {
+			mode: 'game',
+			applicationId: '1445160676522856458',
+			name: 'Kyoka Quester',
+			details: 'Auto Quest & RPC',
+			state: '⚡ Quests • Music • 24/7 Voice',
+			buttons: [
+				{ label: '⚡ Kyoka Quest Solver', url: 'https://discord.com' },
+				{ label: '✨ Auto Quest & RPC', url: 'https://discord.com' },
+			],
+		},
+	},
 	gta6: {
 		label: 'GTA VI',
 		description: 'Playing Grand Theft Auto VI (Verified App ID from custom-discord-status)',

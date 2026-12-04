@@ -1,4 +1,6 @@
+import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as path from 'node:path';
 import { COMMAND_DOCS } from './helpUi';
 import type { KyokaDatabase } from './database';
 import {
@@ -44,6 +46,21 @@ export function startKyokaServer(
 		const url = req.url || '/';
 		const activePrefix = runtime.prefix || db.getPrefix();
 		const activeRpc = runtime.rpcConfig || db.getRpcConfig();
+
+		if (url === '/assets/kyoka-avatar.jpg' || url === '/assets/kyoka-banner.jpg') {
+			const assetPath = path.join(process.cwd(), url.slice(1));
+			if (fs.existsSync(assetPath)) {
+				res.writeHead(200, {
+					'Content-Type': 'image/jpeg',
+					'Cache-Control': 'public, max-age=86400',
+				});
+				fs.createReadStream(assetPath).pipe(res);
+				return;
+			}
+			res.writeHead(404);
+			res.end('Asset not found');
+			return;
+		}
 
 		if (url.startsWith('/health')) {
 			const stats = db.getStats();

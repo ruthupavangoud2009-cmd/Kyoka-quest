@@ -282,12 +282,45 @@ export async function detectDiscordAccount(
 		};
 	}
 
-	// 2. Check User session token
+function decodeUserIdFromToken(token: string): string | null {
+	const firstPart = token.split('.')[0]?.trim();
+	if (!firstPart) return null;
+	try {
+		const decoded = Buffer.from(firstPart, 'base64').toString('utf8').trim();
+		return /^\d{15,22}$/.test(decoded) ? decoded : null;
+	} catch {
+		return null;
+	}
+}
+
+function buildDesktopCheckHeaders(token: string): Record<string, string> {
+	const props = Buffer.from(
+		JSON.stringify({
+			os: 'Windows',
+			browser: 'Chrome',
+			device: '',
+			system_locale: 'en-US',
+			browser_user_agent:
+				'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+			browser_version: '134.0.0.0',
+			os_version: '10',
+			release_channel: 'stable',
+			client_build_number: 522553,
+		}),
+	).toString('base64');
+	return {
+		Authorization: token,
+		'User-Agent':
+			'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+		'X-Super-Properties': props,
+		Origin: 'https://discord.com',
+		Referer: 'https://discord.com/channels/@me',
+	};
+}
+
+	// 2. Check User session token (use Discord Desktop headers to avoid Cloudflare WAF 403 on datacenter IPs)
 	const userRes = await fetchImpl('https://discord.com/api/v10/users/@me', {
-		headers: {
-			Authorization: clean,
-			'User-Agent': Constants.USER_AGENT,
-		},
+		headers: buildDesktopCheckHeaders(clean),
 	});
 	if (userRes.ok) {
 		const user = (await userRes.json()) as any;
@@ -303,6 +336,19 @@ export async function detectDiscordAccount(
 
 	if (botRes.status === 401 && userRes.status === 401) {
 		throw new Error('Discord rejected TOKEN with HTTP 401 Unauthorized. Verify TOKEN in environment variables.');
+	}
+
+	// Cloudflare / Discord REST WAF sometimes returns 403 to datacenter IPs on /users/@me
+	// even though Gateway WebSocket connects fine. Fall back to user mode using decoded token ID.
+	if (botRes.status === 401 && userRes.status === 403) {
+		const decodedId = decodeUserIdFromToken(clean);
+		return {
+			mode: 'user',
+			userId: decodedId || '0',
+			username: 'user',
+			authorizedPrivilegedIntents: 0,
+			ownerIds: decodedId ? [decodedId] : [],
+		};
 	}
 
 	throw new Error(

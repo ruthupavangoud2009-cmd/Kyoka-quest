@@ -4341,6 +4341,13 @@ async function handleResellerPanel(
 	await res.reply(panelPayload);
 }
 
+function getPublicAssetUrl(filename: string): string | undefined {
+	const base = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '')
+		.trim()
+		.replace(/\/+$/, '');
+	return base ? `${base}/assets/${filename}` : undefined;
+}
+
 async function fetchBotBrandingAssets(
 	client: any,
 	context: CommandRuntimeContext,
@@ -4359,13 +4366,15 @@ async function fetchBotBrandingAssets(
 	const avatarHash = userObj?.avatar ? String(userObj.avatar) : '';
 	const bannerHash = userObj?.banner ? String(userObj.banner) : '';
 	const avatarUrl =
-		botId && avatarHash
+		getPublicAssetUrl('kyoka-avatar.jpg') ||
+		(botId && avatarHash
 			? `https://cdn.discordapp.com/avatars/${botId}/${avatarHash}.${avatarHash.startsWith('a_') ? 'gif' : 'png'}?size=512`
-			: undefined;
+			: undefined);
 	const bannerUrl =
-		botId && bannerHash
+		getPublicAssetUrl('kyoka-banner.jpg') ||
+		(botId && bannerHash
 			? `https://cdn.discordapp.com/banners/${botId}/${bannerHash}.${bannerHash.startsWith('a_') ? 'gif' : 'png'}?size=1024`
-			: undefined;
+			: undefined);
 	return { botId, username, avatarUrl, bannerUrl };
 }
 
@@ -4399,30 +4408,46 @@ async function handleOwnerRpc(
 				mode: 'game',
 				status,
 				target: 'user',
-				preset: 'kyoka_quester_owner',
+				preset: 'kyoka_quester',
 				applicationId: branding.botId || '1445160676522856458',
 				name: 'Kyoka Quester',
-				details: '⚡ 24/7 Auto Quest • VC • RPC Engine',
-				state: '👑 Owner Edition • All Systems OP',
+				details: 'Auto Quest & RPC',
+				state: '⚡ Quests • Music • 24/7 Voice',
 				largeImageUrl: branding.avatarUrl,
-				largeImageText: `${branding.username} • Bot Avatar`,
+				largeImageText: 'Kyoka Quester • Auto Quest & RPC',
 				smallImageUrl: branding.bannerUrl || branding.avatarUrl,
-				smallImageText: branding.bannerUrl ? 'Kyoka Quester • Bot Banner' : '👑 Owner Verified',
+				smallImageText: 'Free • Fast • Reliable',
 				startTimestamp: Date.now(),
 				buttons: [
-					{ label: '⚡ Kyoka Quester', url: 'https://discord.com' },
-					{ label: '✨ 24/7 Quest Bot', url: 'https://discord.com' },
+					{ label: '⚡ Kyoka Quest Solver', url: 'https://discord.com' },
+					{ label: '✨ Auto Quest & RPC', url: 'https://discord.com' },
 				],
 				updatedAt: new Date().toISOString(),
 			};
 
 	context.db.setUserRpcConfig(inv.caller.id, next);
 	const savedToken = context.db.getUserToken(inv.caller.id);
-	if (savedToken && context.applyUserRpc) {
+	let liveApplied = false;
+	if (savedToken && context.applyRpc) {
 		try {
-			await context.applyUserRpc(inv.caller.id, next);
+			await context.applyRpc(next, inv.caller.id);
+			liveApplied = true;
 		} catch {
-			// Still saved in DB even if live gateway reconnects later
+			// Saved in DB even if live gateway reconnects later
+		}
+	}
+	// Also update the bot's own presence so the bot itself displays Kyoka Quester
+	if (context.applyRpc) {
+		try {
+			const botPresence: RpcConfig = {
+				...next,
+				target: 'bot',
+				name: isOff ? 'Kyoka Quest' : 'Kyoka Quester — Auto Quest & RPC',
+			};
+			context.db.setRpcConfig(botPresence);
+			await context.applyRpc(botPresence);
+		} catch {
+			// Ignore optional bot presence update error
 		}
 	}
 
@@ -4431,18 +4456,18 @@ async function handleOwnerRpc(
 		embeds: [
 			{
 				title: isOff ? '🛑 Owner RPC Disabled' : '👑 Kyoka Quester — Owner RPC Activated!',
-				color: isOff ? 0xed4245 : 0x5865f2,
+				color: isOff ? 0xed4245 : 0x8b5cf6,
 				thumbnail: branding.avatarUrl ? { url: branding.avatarUrl } : undefined,
 				image: branding.bannerUrl ? { url: branding.bannerUrl } : undefined,
 				description: isOff
 					? uiBox('💤 Presence Cleared', ['Your Owner Rich Presence has been turned off.'])
 					: uiBox('⚡ Kyoka Quester Flagship RPC', [
 							`🎮 **Name:** \`Kyoka Quester\``,
-							`📝 **Details:** \`⚡ 24/7 Auto Quest • VC • RPC Engine\``,
-							`👑 **State:** \`👑 Owner Edition • All Systems OP\``,
-							`🖼️ **Avatar Asset:** ${branding.avatarUrl ? '🟢 Bot Avatar Linked' : '⚪ Default'}`,
-							`🎨 **Banner Asset:** ${branding.bannerUrl ? '🟢 Bot Banner Linked' : '🟡 Fallback to Avatar'}`,
-							`🟢 **Status:** \`${status.toUpperCase()}\` • **Token:** ${savedToken ? '🟢 Live Applied' : '⚠️ Link token w/ /set-token'}`,
+							`📝 **Details:** \`Auto Quest & RPC\``,
+							`⚡ **State:** \`⚡ Quests • Music • 24/7 Voice\``,
+							`🖼️ **Avatar Asset:** ${branding.avatarUrl ? '🟢 Kyoka Avatar Linked' : '⚪ Default'}`,
+							`🎨 **Banner Asset:** ${branding.bannerUrl ? '🟢 Kyoka Banner Linked' : '🟡 Fallback to Avatar'}`,
+							`🟢 **Status:** \`${status.toUpperCase()}\` • **User RPC:** ${liveApplied ? '🟢 Live Applied' : savedToken ? '🟡 Saved' : '⚠️ Link token w/ /set-token'}`,
 						]),
 			},
 		],

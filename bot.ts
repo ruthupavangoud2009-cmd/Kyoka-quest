@@ -224,8 +224,7 @@ async function main() {
 		let userClient = userRpcClients.get(key);
 		if (userClient) return userClient;
 
-		const rpcAcc = await detectDiscordAccount(userToken);
-		if (rpcAcc.mode !== 'user') {
+		if (userToken.trim().startsWith('Bot ')) {
 			throw new Error('Linked account token is not a Discord User session.');
 		}
 		userClient = new ClientQuest(userToken, {

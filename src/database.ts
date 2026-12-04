@@ -153,16 +153,30 @@ function decryptSecret(payload: string): string | null {
 	if (!payload.startsWith('enc:v1:')) return payload;
 	const parts = payload.split(':');
 	if (parts.length !== 5) return null;
-	try {
-		const iv = Buffer.from(parts[2], 'base64');
-		const tag = Buffer.from(parts[3], 'base64');
-		const data = Buffer.from(parts[4], 'base64');
-		const decipher = crypto.createDecipheriv('aes-256-gcm', deriveSecretKey(), iv);
-		decipher.setAuthTag(tag);
-		return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-	} catch {
-		return null;
+	const iv = Buffer.from(parts[2], 'base64');
+	const tag = Buffer.from(parts[3], 'base64');
+	const data = Buffer.from(parts[4], 'base64');
+	const candidateSeeds = Array.from(
+		new Set(
+			[
+				process.env.TOKEN_SECRET,
+				process.env.TOKEN,
+				process.env.DISCORD_TOKEN,
+				'kyoka-quest-local-secret',
+			].filter((v): v is string => Boolean(v && v.trim())),
+		),
+	);
+	for (const seed of candidateSeeds) {
+		try {
+			const key = crypto.createHash('sha256').update(seed).digest();
+			const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+			decipher.setAuthTag(tag);
+			return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+		} catch {
+			// Try next candidate key
+		}
 	}
+	return null;
 }
 
 function deriveWalletSecretKey(): Buffer {

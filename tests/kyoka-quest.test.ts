@@ -300,6 +300,21 @@ test('detectDiscordAccount distinguishes Bot tokens, User tokens, and 401 errors
 				new Response('Unauthorized', { status: 401 })) as typeof fetch),
 		/HTTP 401 Unauthorized/,
 	);
+
+	// Cloudflare WAF HTTP 403 on /users/@me (with Bot 401) falls back cleanly to user mode using token ID
+	const b64Id = Buffer.from('123456789012345678').toString('base64');
+	const wafInfo = await detectDiscordAccount(`${b64Id}.XyzAbc.HmacPart`, (async (
+		_url: string,
+		init?: RequestInit,
+	) => {
+		const auth = (init?.headers as Record<string, string>)?.Authorization || '';
+		if (auth.startsWith('Bot ')) {
+			return new Response('Unauthorized', { status: 401 });
+		}
+		return new Response('Forbidden', { status: 403 });
+	}) as typeof fetch);
+	assert.equal(wafInfo.mode, 'user');
+	assert.equal(wafInfo.userId, '123456789012345678');
 });
 
 test('KyokaDatabase encrypts user_configs tokens and persists across restarts', async () => {
