@@ -97,8 +97,7 @@ const OWNER_ACTIONS = [
 	{ name: 'reconnect — Force Gateway reconnect & reapply RPC', value: 'reconnect' },
 	{ name: 'dbclear — Clear stored quest/cycle logs (keeps tokens)', value: 'dbclear' },
 	{ name: 'backup — Export private encrypted DB backup JSON', value: 'backup' },
-	{ name: 'genkey — Generate 1-time license key (value=free|7d|30d)', value: 'genkey' },
-	{ name: 'keygate — Require license keys for access (value=on|off)', value: 'keygate' },
+	{ name: 'logchannel — Set bot activity log channel (value=#channel)', value: 'logchannel' },
 	{ name: 'say — Send bot message in channel (value=<text>)', value: 'say' },
 ];
 
@@ -1277,10 +1276,24 @@ async function handleScript(
 	});
 }
 
+async function sendBotLog(
+	client: any,
+	db: KyokaDatabase,
+	message: string,
+): Promise<void> {
+	console.log(`[Kyoka Log] ${message.replace(/\*\*/g, '')}`);
+	const chanId = db.getLogChannelId();
+	if (!chanId || !client?.api?.channels?.createMessage) return;
+	void client.api.channels
+		.createMessage(chanId, { content: message })
+		.catch(() => {});
+}
+
 async function handleSetToken(
 	inv: CommandInvocation,
 	res: CommandResponder,
 	context: CommandRuntimeContext,
+	client?: any,
 ): Promise<void> {
 	const rawToken = String(inv.args.token || '').trim();
 	await res.defer(true);
@@ -1304,9 +1317,18 @@ async function handleSetToken(
 			return;
 		}
 		context.db.saveUserToken(inv.caller.id, rawToken, account.username, true);
+		await context.db.flushPostgres();
+		const storageStatus = context.db.pgEnabled
+			? 'PostgreSQL + SQLite (Permanent across restarts)'
+			: 'Local SQLite only (⚠️ set `DATABASE_URL` in Render to persist across deploys)';
+		await sendBotLog(
+			client,
+			context.db,
+			`🔗 **Token Linked:** <@${inv.caller.id}> linked **@${account.username}** (\`${account.userId}\`) | Storage: **${context.db.pgEnabled ? 'PostgreSQL' : 'Local SQLite'}**`,
+		);
 		await res.editReply({
 			ephemeral: true,
-			content: `✅ Saved AES-256 encrypted user token for **@${account.username}** (\`${account.userId}\`). Use \`/quests\`, \`/run\`, \`/claim\`, or \`/remove-token\` anytime.`,
+			content: `✅ Saved AES-256 encrypted user token for **@${account.username}** (\`${account.userId}\`).\n💾 **Database:** ${storageStatus}\nUse \`/quests\`, \`/run\`, \`/rpc\`, \`/vc\`, or \`/unlink\` anytime.`,
 		});
 	} catch (err: any) {
 		await res.editReply({
@@ -3843,6 +3865,17 @@ async function handleOwner(
 			});
 			return;
 		}
+		case 'logchannel': {
+			const chanId = extractDiscordId(value);
+			context.db.setLogChannelId(chanId || null);
+			await res.reply({
+				ephemeral: true,
+				content: chanId
+					? `📝 Bot activity log channel set to <#${chanId}> (\`${chanId}\`).`
+					: '📝 Cleared custom log channel.',
+			});
+			return;
+		}
 		case 'say': {
 			if (!value) {
 				await res.reply({ ephemeral: true, content: 'Provide message text in `value`.' });
@@ -3954,7 +3987,7 @@ export async function dispatchCommand(
 		case 'set-token':
 		case 'settoken':
 		case 'link':
-			await handleSetToken(inv, res, context);
+			await handleSetToken(inv, res, context, client);
 			return;
 		case 'remove-token':
 		case 'removetoken':
@@ -4026,6 +4059,7 @@ export async function dispatchCommand(
 			return;
 		case 'freeforall':
 			await handleFreeForAll(inv, res, context);
+			void sendBotLog(client, context.db, `🎉 **Free-For-All** updated by <@${inv.caller.id}> (\`${inv.args.duration || 'status'}\`)`);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

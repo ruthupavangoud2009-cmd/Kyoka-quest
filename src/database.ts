@@ -187,8 +187,10 @@ export class KyokaDatabase {
 	public readonly backupJsonPath: string;
 	public engine: 'sqlite' | 'json' = 'sqlite';
 	public pgEnabled = false;
+	public pgError: string | null = null;
 	private sqliteDb: any = null;
 	private pgPool: any = null;
+	private pgPending = new Set<Promise<void>>();
 	private cloudSyncTimer: NodeJS.Timeout | null = null;
 	private initialized = false;
 	private jsonData: JsonStoreShape = {
@@ -313,14 +315,30 @@ export class KyokaDatabase {
 
 	private pgExec(sql: string, params: any[] = []): void {
 		if (!this.pgPool) return;
-		void this.pgPool.query(sql, params).catch((err: any) => {
-			console.warn('[Kyoka DB] PostgreSQL write error:', err?.message || err);
-		});
+		const p = Promise.resolve(this.pgPool.query(sql, params))
+			.then(() => {})
+			.catch((err: any) => {
+				console.warn('[Kyoka DB] PostgreSQL write error:', err?.message || err);
+			})
+			.finally(() => {
+				this.pgPending.delete(p);
+			});
+		this.pgPending.add(p);
+	}
+
+	async flushPostgres(): Promise<void> {
+		if (this.pgPending.size === 0) return;
+		await Promise.allSettled(Array.from(this.pgPending));
 	}
 
 	private async initPostgresIfConfigured(): Promise<void> {
 		const pgUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
-		if (!pgUrl) return;
+		if (!pgUrl) {
+			console.warn(
+				'[Kyoka DB] DATABASE_URL not set — using local storage only. Set DATABASE_URL in Render Environment for permanent Supabase persistence!',
+			);
+			return;
+		}
 		try {
 			const pgMod: any = await import('pg');
 			const PoolCtor = pgMod.Pool || pgMod.default?.Pool;
@@ -1484,6 +1502,17 @@ export class KyokaDatabase {
 
 	setFreeForAll(untilIsoOrNull: string | null): void {
 		this.setSetting('free_for_all_until', untilIsoOrNull || '');
+	}
+
+	getLogChannelId(): string | null {
+		const saved = this.getSetting('log_channel_id');
+		if (saved && saved.trim()) return saved.trim();
+		const envVal = (process.env.LOG_CHANNEL_ID || process.env.CRYPTO_LOG_CHANNEL_ID || '').trim();
+		return envVal || null;
+	}
+
+	setLogChannelId(channelId: string | null): void {
+		this.setSetting('log_channel_id', channelId ? channelId.trim() : '');
 	}
 
 	getUserWallet(discordUserId: string): UserWalletRecord | null {

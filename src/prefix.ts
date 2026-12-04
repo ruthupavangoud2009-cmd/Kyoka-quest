@@ -87,6 +87,7 @@ function buildArgsForCommand(
 			'unskip',
 			'accounts',
 			'checkuser',
+			'logchannel',
 		].includes(command)
 	) {
 		return {

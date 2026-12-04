@@ -618,7 +618,7 @@ async function main() {
 				startCryptoSweeperLoop(db, {
 					intervalMs: 60_000,
 					onSweepLog: async (msg) => {
-						const logChan = (process.env.CRYPTO_LOG_CHANNEL_ID || '').trim();
+						const logChan = db.getLogChannelId();
 						if (logChan && activeClient?.accountMode === 'bot') {
 							await (activeClient.api as any).channels.createMessage(logChan, {
 								content: msg,
