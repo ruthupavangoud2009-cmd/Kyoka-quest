@@ -314,6 +314,12 @@ function buildArgsForCommand(
 				args.limit = parseInt(positional[0], 10);
 			}
 			return { commandName: 'setlimit', args };
+		case 'freeforall':
+		case 'ffa':
+			if (!args.duration && positional[0]) {
+				args.duration = rawTail || positional[0];
+			}
+			return { commandName: 'freeforall', args };
 		default:
 			return { commandName: command, args };
 	}

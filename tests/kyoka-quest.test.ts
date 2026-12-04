@@ -141,15 +141,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (29)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (30)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 29);
-		assert.equal(commandsJson.commands.length, 29);
+		assert.equal(commandsJson.total, 30);
+		assert.equal(commandsJson.commands.length, 30);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +383,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 29);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 30);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -473,13 +473,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 29);
+		assert.equal(syncedGlobal.length, 30);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 29);
+		assert.equal(syncedGuild.length, 30);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -876,6 +876,26 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		assert.equal(db.getConcurrencyLimit(), 350);
 		await handleInteraction(mockClient, makeIx('setlimit', [{ name: 'limit', value: 500 }], 'owner-1'), context);
 		assert.equal(db.getConcurrencyLimit(), 500);
+
+		// *freeforall 1day unlocks access without key, *freeforall off restores gate
+		await handleInteraction(mockClient, makeIx('keygate', [{ name: 'mode', value: 'on' }], 'owner-1'), context);
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-ffa1', channel_id: 'ch1', guild_id: 'g1', content: '!freeforall 1day', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.isFreeForAllActive(), true);
+		await handleInteraction(mockClient, makeIx('link', [{ name: 'token', value: 'tok-ffa' }], 'u-ffa-user'), context);
+		await handleInteraction(mockClient, makeIx('run', [], 'u-ffa-user'), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Started 1 Quest(s)'));
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-ffa2', channel_id: 'ch1', guild_id: 'g1', content: '!freeforall off', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.isFreeForAllActive(), false);
 
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence
 		await handleInteraction(

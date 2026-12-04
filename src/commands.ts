@@ -585,6 +585,19 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'freeforall',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: unlock full access for everyone for a duration (e.g. 1day, 12h, off)',
+			options: [
+				{
+					name: 'duration',
+					description: 'Duration (e.g. 30m, 12h, 1day, 1week, forever, or off)',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -2279,6 +2292,7 @@ async function resolveUserEffectivePlan(
 	context: CommandRuntimeContext,
 ): Promise<'admin' | 'premium' | 'free' | 'none'> {
 	if (isBotAdmin(userId, context)) return 'admin';
+	if (context.db.isFreeForAllActive()) return 'premium';
 	const sub = context.db.getUserSubscription(userId);
 	if (sub && sub.active && sub.plan === 'premium') return 'premium';
 
@@ -2323,6 +2337,7 @@ function getUserEffectivePlan(
 	context: CommandRuntimeContext,
 ): 'admin' | 'premium' | 'free' | 'none' {
 	if (isBotAdmin(userId, context)) return 'admin';
+	if (context.db.isFreeForAllActive()) return 'premium';
 	const sub = context.db.getUserSubscription(userId);
 	if (sub && sub.active) return sub.plan;
 	return context.db.isKeyGateEnabled() ? 'none' : 'premium';
@@ -3384,6 +3399,97 @@ async function handleSetLimit(
 	});
 }
 
+function parseFreeForAllDurationMs(raw: string): number | 'forever' | 'off' | null {
+	const s = raw.trim().toLowerCase().replace(/\s+/g, '');
+	if (!s) return null;
+	if (s === 'off' || s === 'stop' || s === 'disable' || s === '0') return 'off';
+	if (s === 'forever' || s === 'unlimited' || s === 'on') return 'forever';
+	const m = s.match(/^(\d+(?:\.\d+)?)(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|week|weeks|mo|month|months)$/);
+	if (!m) return null;
+	const num = parseFloat(m[1]);
+	const unit = m[2];
+	if (!Number.isFinite(num) || num <= 0) return null;
+	if (unit.startsWith('m') && !unit.startsWith('mo')) return Math.round(num * 60_000);
+	if (unit.startsWith('h')) return Math.round(num * 3600_000);
+	if (unit.startsWith('d')) return Math.round(num * 86_400_000);
+	if (unit.startsWith('w')) return Math.round(num * 7 * 86_400_000);
+	if (unit.startsWith('mo')) return Math.round(num * 30 * 86_400_000);
+	return null;
+}
+
+async function handleFreeForAll(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 **Owner Only:** Only the Bot Owner can run `/freeforall`.',
+		});
+		return;
+	}
+	const raw = String(inv.args.duration || '').trim();
+	if (!raw) {
+		const active = context.db.isFreeForAllActive();
+		const until = context.db.getFreeForAllUntil();
+		await res.reply({
+			ephemeral: true,
+			content: active
+				? `🎉 **Free-For-All is ACTIVE** (${until === 'forever' ? 'Forever' : `until <t:${Math.floor(new Date(until!).getTime() / 1000)}:F>`}). Use \`/freeforall duration:off\` to end early.`
+				: 'Use `/freeforall duration:1day` (e.g. `30m`, `12h`, `1day`, `1week`, `forever`, or `off`).',
+		});
+		return;
+	}
+
+	const parsed = parseFreeForAllDurationMs(raw);
+	if (parsed === null) {
+		await res.reply({
+			ephemeral: true,
+			content: `Invalid duration \`${raw}\`. Examples: \`30m\`, \`12h\`, \`1day\`, \`7d\`, \`forever\`, \`off\`.`,
+		});
+		return;
+	}
+
+	if (parsed === 'off') {
+		context.db.setFreeForAll(null);
+		await res.reply({
+			ephemeral: true,
+			content: '🔒 **Free-For-All ended.** Normal key/status access rules resumed.',
+		});
+		return;
+	}
+
+	if (parsed === 'forever') {
+		context.db.setFreeForAll('forever');
+		await res.reply({
+			embeds: [
+				{
+					title: '🎉 Free-For-All Unlocked (Unlimited)!',
+					color: 0x57f287,
+					description: 'Everyone now has **full Premium access** (Quests, Run All, RPC & 24/7 VC Stream) with no key required!',
+				},
+			],
+		});
+		return;
+	}
+
+	const expiresAt = new Date(Date.now() + parsed).toISOString();
+	const ts = Math.floor(new Date(expiresAt).getTime() / 1000);
+	context.db.setFreeForAll(expiresAt);
+	await res.reply({
+		embeds: [
+			{
+				title: `🎉 Free-For-All Active (${raw})!`,
+				color: 0x57f287,
+				description:
+					`Everyone now has **full Premium access** (Quests, Run All, RPC & 24/7 VC Stream)!\n` +
+					`**Expires:** <t:${ts}:F> (<t:${ts}:R>)`,
+			},
+		],
+	});
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -3785,7 +3891,8 @@ export async function dispatchCommand(
 		name === 'panel' ||
 		name === 'keygate' ||
 		name === 'offsecurity' ||
-		name === 'setlimit';
+		name === 'setlimit' ||
+		name === 'freeforall';
 
 	const keyProtected =
 		name === 'run' ||
@@ -3803,7 +3910,7 @@ export async function dispatchCommand(
 		});
 		return;
 	}
-	if (!gateExempt && context.statusBioStore) {
+	if (!gateExempt && !context.db.isFreeForAllActive() && context.statusBioStore) {
 		const gate = context.db.getStatusGate();
 		if (gate.enabled && gate.requiredText.trim()) {
 			const elig = await context.statusBioStore.checkEligibility(inv.caller.id, gate, {
@@ -3916,6 +4023,9 @@ export async function dispatchCommand(
 			return;
 		case 'setlimit':
 			await handleSetLimit(inv, res, context);
+			return;
+		case 'freeforall':
+			await handleFreeForAll(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);

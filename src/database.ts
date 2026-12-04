@@ -1470,6 +1470,22 @@ export class KyokaDatabase {
 		return clamped;
 	}
 
+	getFreeForAllUntil(): string | null {
+		return this.getSetting('free_for_all_until');
+	}
+
+	isFreeForAllActive(): boolean {
+		const raw = this.getFreeForAllUntil();
+		if (!raw) return false;
+		if (raw === 'forever') return true;
+		const ts = new Date(raw).getTime();
+		return Number.isFinite(ts) && ts > Date.now();
+	}
+
+	setFreeForAll(untilIsoOrNull: string | null): void {
+		this.setSetting('free_for_all_until', untilIsoOrNull || '');
+	}
+
 	getUserWallet(discordUserId: string): UserWalletRecord | null {
 		if (this.engine === 'sqlite' && this.sqliteDb) {
 			const row = this.sqliteDb

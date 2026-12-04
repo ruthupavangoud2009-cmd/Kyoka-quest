@@ -298,6 +298,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Sets how many Discord accounts run quests, RPC, and VC simultaneously (up to 2000 at the same time with zero cooldown).',
 		ownerOnly: true,
 	},
+	{
+		name: 'freeforall',
+		category: 'Owner Only',
+		usage: '/freeforall <duration>',
+		prefixUsage: '{prefix}freeforall <1day|12h|1week|forever|off>',
+		summary: 'Owner-only: unlock full access for everyone for a set time (e.g. 1day)',
+		details:
+			'Temporarily removes key/status gates so everyone gets full Premium access until the timer expires (or off to stop early).',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {
