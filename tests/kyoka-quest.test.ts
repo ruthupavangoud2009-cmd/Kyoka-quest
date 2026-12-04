@@ -643,8 +643,10 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		await handleInteraction(mockClient, makeIx('welcome', [], 'owner-1'), context);
 		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Welcome to Kyoka Quest'));
 
-		// Save user token first, then /welcome shows Quest Selector Dropdown + selecting quest:q1 runs it
-		await handleInteraction(mockClient, makeIx('set-token', [{ name: 'token', value: 'user-tok' }]), context);
+		// Save user token (even with accidental quotes/spaces) -> shows Logged In embed
+		await handleInteraction(mockClient, makeIx('set-token', [{ name: 'token', value: ' "user-tok" ' }]), context);
+		assert.ok(edits.at(-1).payload.embeds[0].title.includes('Logged In'));
+		assert.equal(db.getUserToken('u-caller')?.token, 'user-tok');
 		await handleInteraction(mockClient, makeIx('welcome'), context);
 		assert.equal(edits.at(-1).payload.components[0].components[0].custom_id, QUEST_SELECT_ID);
 

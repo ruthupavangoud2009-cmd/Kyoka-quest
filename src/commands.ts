@@ -1295,13 +1295,17 @@ async function handleSetToken(
 	context: CommandRuntimeContext,
 	client?: any,
 ): Promise<void> {
-	const rawToken = String(inv.args.token || '').trim();
+	const rawToken = String(inv.args.token || '')
+		.trim()
+		.replace(/^["'`]+|["'`]+$/g, '')
+		.replace(/^(?:Bot|Bearer)\s+/i, '')
+		.replace(/[\r\n\s]+/g, '');
 	await res.defer(true);
 
 	if (!rawToken) {
 		await res.editReply({
 			ephemeral: true,
-			content: 'Please provide a Discord User token.',
+			content: 'Please provide a valid Discord account token.',
 		});
 		return;
 	}
@@ -1312,28 +1316,36 @@ async function handleSetToken(
 			await res.editReply({
 				ephemeral: true,
 				content:
-					'That token is a **Bot** token. Discord Quests (`/quests/@me`) require a **User** account token — or use `/script` instead without sharing any token.',
+					'That is a **Bot** token. Please enter your **Discord User** account token.',
 			});
 			return;
 		}
 		context.db.saveUserToken(inv.caller.id, rawToken, account.username, true);
 		await context.db.flushPostgres();
-		const storageStatus = context.db.pgEnabled
-			? 'PostgreSQL + SQLite (Permanent across restarts)'
-			: 'Local SQLite only (⚠️ set `DATABASE_URL` in Render to persist across deploys)';
 		await sendBotLog(
 			client,
 			context.db,
-			`🔗 **Token Linked:** <@${inv.caller.id}> linked **@${account.username}** (\`${account.userId}\`) | Storage: **${context.db.pgEnabled ? 'PostgreSQL' : 'Local SQLite'}**`,
+			`🔗 **Logged In:** <@${inv.caller.id}> connected **@${account.username}** (\`${account.userId}\`) | DB: **${context.db.pgEnabled ? 'PostgreSQL' : 'SQLite'}**`,
 		);
 		await res.editReply({
 			ephemeral: true,
-			content: `✅ Saved AES-256 encrypted user token for **@${account.username}** (\`${account.userId}\`).\n💾 **Database:** ${storageStatus}\nUse \`/quests\`, \`/run\`, \`/rpc\`, \`/vc\`, or \`/unlink\` anytime.`,
+			embeds: [
+				{
+					title: `✅ Logged In — @${account.username}`,
+					color: 0x57f287,
+					description: 'Your account is now **logged in** and ready to use!',
+					fields: [
+						{ name: '👤 Account', value: `@${account.username} (\`${account.userId}\`)`, inline: true },
+						{ name: '⚡ Status', value: 'Active & Remembered', inline: true },
+						{ name: '🚀 Features', value: 'Quests • RPC Studio • 24/7 VC Stream', inline: false },
+					],
+				},
+			],
 		});
 	} catch (err: any) {
 		await res.editReply({
 			ephemeral: true,
-			content: `Could not verify token: ${err?.message || String(err)}`,
+			content: `❌ Login failed: ${err?.message || String(err)}`,
 		});
 	}
 }

@@ -226,11 +226,20 @@ export function buildIdentifyData(
  * Probe Discord REST /users/@me cleanly on startup to distinguish Bot tokens vs User tokens
  * and validate authorized intents before attempting WebSocket Gateway Identify.
  */
+export function sanitizeDiscordToken(raw: string): string {
+	let t = String(raw || '').trim();
+	// Strip surrounding quotes or backticks from DevTools copy-paste
+	t = t.replace(/^["'`]+|["'`]+$/g, '').trim();
+	t = t.replace(/^(?:Bot|Bearer)\s+/i, '').trim();
+	t = t.replace(/[\r\n\s]+/g, '');
+	return t;
+}
+
 export async function detectDiscordAccount(
 	token: string,
 	fetchImpl: typeof fetch = fetch,
 ): Promise<DiscordAccountInfo> {
-	const clean = token.trim().replace(/^Bot\s+/i, '');
+	const clean = sanitizeDiscordToken(token);
 
 	// 1. Check Bot Application token first
 	const botRes = await fetchImpl('https://discord.com/api/v10/users/@me', {
