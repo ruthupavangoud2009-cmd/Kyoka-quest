@@ -1,7 +1,7 @@
 import type { RESTPostAPIChatInputApplicationCommandsJSONBody } from 'discord-api-types/v10';
 import type { Client } from '@discordjs/core';
 import type { GateMatchScope, UserStatusBioStore } from './bioGate';
-import type { KyokaDatabase } from './database';
+import type { KeepOnlineConfig, KyokaDatabase } from './database';
 import {
 	COMMAND_DOCS,
 	type CommandCategory,
@@ -12,6 +12,7 @@ import {
 	QUEST_SELECT_ID,
 	RPC_BTN_PREFIX,
 	RPC_SELECT_ID,
+	VC_SELECT_ID,
 	buildModularHelpComponents,
 	buildModuleHelpEmbed,
 	buildSingleCommandHelpEmbed,
@@ -72,6 +73,7 @@ const MODAL_ID_RPC = 'kyoka_modal:rpc';
 const MODAL_ID_LINK = 'kyoka_modal:link';
 const MODAL_ID_REDEEM = 'kyoka_modal:redeem';
 const MODAL_ID_VC = 'kyoka_modal:vc';
+const MODAL_ID_BADGES = 'kyoka_modal:badges';
 const PANEL_BTN_PREFIX = 'kyoka_panel:';
 
 const OWNER_ACTIONS = [
@@ -521,12 +523,13 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 					required: true,
 					choices: [
 						{ name: 'Master Hub (1-Message All-in-One)', value: 'hub' },
-						{ name: 'All 5 Separate Panels', value: 'all' },
+						{ name: 'All Separate Panels', value: 'all' },
 						{ name: 'RPC Studio Panel', value: 'rpc' },
 						{ name: 'Quests Launcher Panel', value: 'quests' },
 						{ name: 'VC & Live Stream Panel', value: 'vc' },
 						{ name: 'Store & Keys (/buy) Panel', value: 'buy' },
 						{ name: 'Link Account Panel', value: 'link' },
+						{ name: 'Badges Inspector Panel', value: 'badges' },
 					],
 				},
 				{
@@ -587,13 +590,63 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 		{
 			name: 'freeforall',
 			type: CMD_TYPE_CHAT_INPUT,
-			description: 'Owner/Admin: unlock full access for everyone for a duration (e.g. 1day, 12h, off)',
+			description: 'Owner-only: unlock full access for everyone for a duration (e.g. 1day, 12h, off)',
 			options: [
 				{
 					name: 'duration',
 					description: 'Duration (e.g. 30m, 12h, 1day, 1week, forever, or off)',
 					type: OPT_TYPE_STRING,
 					required: true,
+				},
+			],
+		},
+		{
+			name: 'freeaccess24',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner/Admin: set required status tag for Free 1-by-1 quest access (e.g. gg.kyoka)',
+			options: [
+				{
+					name: 'tag',
+					description: 'Status/Bio tag required for Free users (e.g. gg.kyoka)',
+					type: OPT_TYPE_STRING,
+					required: true,
+				},
+			],
+		},
+		{
+			name: 'myacconline',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Keep your linked Discord account Online (green dot) 24/7 even when offline',
+			options: [
+				{
+					name: 'duration',
+					description: 'How long to stay online (e.g. 7days, 24h, 30d, or off)',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'status',
+					description: 'Presence status (default: online green dot)',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'Online (Green Dot)', value: 'online' },
+						{ name: 'Do Not Disturb (Red)', value: 'dnd' },
+						{ name: 'Idle (Moon)', value: 'idle' },
+					],
+				},
+			],
+		},
+		{
+			name: 'badges',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Inspect Discord profile badges & Kyoka plan for yourself or any @user',
+			options: [
+				{
+					name: 'user',
+					description: 'Target @user (defaults to yourself)',
+					type: OPT_TYPE_USER,
+					required: false,
 				},
 			],
 		},
@@ -630,6 +683,7 @@ export interface CommandRuntimeContext {
 	isRunActive: (userId: string) => boolean;
 	applyRpc: (config: RpcConfig, userId?: string) => Promise<void>;
 	applyVc?: (config: VcConfig, userId?: string) => Promise<void>;
+	applyKeepOnline?: (config: KeepOnlineConfig, userId?: string) => Promise<void>;
 	getOrCreateWallet?: (userId: string) => Promise<{ address: string; isNew: boolean }>;
 	transferFunds?: (
 		toAddress: string,
@@ -786,13 +840,16 @@ function makeInteractionResponder(
 	applicationId: string,
 	supportsComponents: boolean,
 	isUpdateCapable: boolean,
+	forceEphemeral = false,
 ): CommandResponder {
 	let acked = false;
 	let deferred = false;
+	const withEph = (clean: Record<string, any>) =>
+		forceEphemeral ? { ...clean, flags: MSG_FLAG_EPHEMERAL } : clean;
 
 	return {
 		reply: async (payload) => {
-			const clean = filterPayload(payload, supportsComponents);
+			const clean = withEph(filterPayload(payload, supportsComponents));
 			if (deferred) {
 				await client.api.interactions.editReply(applicationId, interaction.token, clean as any);
 				return;
@@ -805,7 +862,7 @@ function makeInteractionResponder(
 			await client.api.interactions.reply(interaction.id, interaction.token, clean as any);
 		},
 		updateOrReply: async (payload) => {
-			const clean = filterPayload(payload, supportsComponents);
+			const clean = withEph(filterPayload(payload, supportsComponents));
 			if (deferred) {
 				await client.api.interactions.editReply(applicationId, interaction.token, clean as any);
 				return;
@@ -815,7 +872,7 @@ function makeInteractionResponder(
 				return;
 			}
 			acked = true;
-			if (isUpdateCapable) {
+			if (isUpdateCapable && !forceEphemeral) {
 				await client.api.interactions.updateMessage(interaction.id, interaction.token, clean as any);
 			} else {
 				await client.api.interactions.reply(interaction.id, interaction.token, clean as any);
@@ -825,13 +882,14 @@ function makeInteractionResponder(
 			if (acked) return;
 			acked = true;
 			deferred = true;
+			const useEph = Boolean(ephemeral || forceEphemeral);
 			const ixApi: any = client.api.interactions;
-			if (isUpdateCapable && !ephemeral && typeof ixApi.deferMessageUpdate === 'function') {
+			if (isUpdateCapable && !useEph && typeof ixApi.deferMessageUpdate === 'function') {
 				await ixApi.deferMessageUpdate(interaction.id, interaction.token);
 				return;
 			}
 			await ixApi.defer(interaction.id, interaction.token, {
-				...(ephemeral ? { flags: MSG_FLAG_EPHEMERAL } : {}),
+				...(useEph ? { flags: MSG_FLAG_EPHEMERAL } : {}),
 			});
 		},
 		editReply: async (payload) => {
@@ -1639,6 +1697,7 @@ async function handleRun(
 	inv: CommandInvocation,
 	res: CommandResponder,
 	context: CommandRuntimeContext,
+	client?: any,
 ): Promise<void> {
 	const prefix = context.db.getPrefix();
 	const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
@@ -1749,6 +1808,24 @@ async function handleRun(
 					});
 				} catch {
 					// Ignore expired 15m interaction token
+				}
+				try {
+					if (client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+						const dm = await client.api.users.createDM(inv.caller.id);
+						if (dm?.id) {
+							await client.api.channels.createMessage(dm.id, {
+								embeds: [
+									{
+										title: `✅ Quest Run Complete — @${outcome.username}`,
+										color: 0x57f287,
+										description: outcome.summary,
+									},
+								],
+							});
+						}
+					}
+				} catch {
+					// Ignore if user DMs are closed
 				}
 			})
 			.catch((err) => {
@@ -3082,11 +3159,51 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 			{
 				type: 1,
 				components: [
+					{
+						type: 3,
+						custom_id: VC_SELECT_ID,
+						placeholder: '⚡ Choose a 24/7 Voice Channel option...',
+						options: [
+							{ label: '🎙️ Join VC & Go Live (Stream)', value: 'open_vc', description: 'Enter Voice Channel ID & start 24/7 Live Stream' },
+							{ label: '🔴 Toggle Live Stream', value: 'stream', description: 'Turn Go Live (op 18) ON or OFF in current VC' },
+							{ label: '🔇 Toggle Self Mute', value: 'mute', description: 'Mute or Unmute your mic in VC' },
+							{ label: '🎧 Toggle Self Deafen', value: 'deaf', description: 'Deafen or Undeafen in VC' },
+							{ label: '📷 Toggle Camera', value: 'video', description: 'Turn VC camera flag ON or OFF' },
+							{ label: '🚪 Leave Voice Channel', value: 'leave', description: 'Disconnect from 24/7 VC' },
+						],
+					},
+				],
+			},
+			{
+				type: 1,
+				components: [
 					{ type: 2, style: 3, label: '🎙️ Join & Stream VC', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
 					{ type: 2, style: 1, label: '🔴 Toggle Stream', custom_id: `${VC_BTN_PREFIX}stream` },
 					{ type: 2, style: 2, label: '🔇 Toggle Mute', custom_id: `${VC_BTN_PREFIX}mute` },
 					{ type: 2, style: 2, label: '🎧 Toggle Deafen', custom_id: `${VC_BTN_PREFIX}deaf` },
 					{ type: 2, style: 4, label: '🚪 Leave VC', custom_id: `${VC_BTN_PREFIX}leave` },
+				],
+			},
+		],
+	};
+}
+
+function buildBadgesChannelPanel(): ReplyPayload {
+	return {
+		embeds: [
+			{
+				title: '🏅 Kyoka Discord Badges & Plan Inspector',
+				color: 0xf1c40f,
+				description:
+					'Check Discord profile badges (**Staff**, **Partner**, **HypeSquad**, **Bug Hunter**, **Early Supporter**, **Verified Dev**, **Active Dev**) and **Kyoka Plan** (`👑 PREMIUM` / `🎁 FREE`).',
+			},
+		],
+		components: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 1, label: '🏅 Check My Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
+					{ type: 2, style: 2, label: '👤 Check Any User', custom_id: `${PANEL_BTN_PREFIX}open_badges` },
 				],
 			},
 		],
@@ -3237,6 +3354,32 @@ async function handlePanel(
 		return;
 	}
 
+	if (subAction === 'open_badges' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_BADGES,
+			title: 'Check Discord User Badges',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'user',
+							label: 'Discord User ID (or leave blank for yourself)',
+							style: 1,
+							required: false,
+							placeholder: 'e.g. 1505515188991033409',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+	if (subAction === 'check_badges') {
+		await handleBadges(inv, res, context, client);
+		return;
+	}
 	if (subAction === 'unlink') {
 		await handleRemoveToken(inv, res, context);
 		return;
@@ -3287,6 +3430,9 @@ async function handlePanel(
 	}
 	if (panelType === 'link' || panelType === 'all') {
 		payloads.push(buildLinkChannelPanel());
+	}
+	if (panelType === 'badges' || panelType === 'all') {
+		payloads.push(buildBadgesChannelPanel());
 	}
 
 	if (payloads.length === 0) {
@@ -3519,6 +3665,214 @@ async function handleFreeForAll(
 				description:
 					`Everyone now has **full Premium access** (Quests, Run All, RPC & 24/7 VC Stream)!\n` +
 					`**Expires:** <t:${ts}:F> (<t:${ts}:R>)`,
+			},
+		],
+	});
+}
+
+function formatPlanBadge(userId: string, context: CommandRuntimeContext): string {
+	if (isBotOwner(userId, context)) return '👑 **OWNER** (Unlimited)';
+	if (isBotAdmin(userId, context)) return '🛡️ **ADMIN** (Unlimited)';
+	if (context.db.isFreeForAllActive()) return '🎉 **FREE-FOR-ALL** (Premium)';
+	const sub = context.db.getUserSubscription(userId);
+	if (sub && sub.active && sub.plan === 'premium') {
+		const ts = Math.floor(new Date(sub.expires_at).getTime() / 1000);
+		return `👑 **PREMIUM** (expires <t:${ts}:R>)`;
+	}
+	if (sub && sub.active && sub.plan === 'free') {
+		return '🎁 **FREE PLAN** (1 quest at a time)';
+	}
+	return context.db.isKeyGateEnabled() ? '🔒 **NO PLAN** (Free tag / Buy)' : '⚡ **OPEN**';
+}
+
+async function handleFreeAccess24(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can configure `*freeaccess24`.',
+		});
+		return;
+	}
+	const tag = String(inv.args.tag || '').trim();
+	if (!tag) {
+		const cur = context.db.getStatusGate().requiredText || 'gg.kyoka';
+		await res.reply({
+			ephemeral: true,
+			content: `🎁 Current Free Access status tag: \`${cur}\`. Usage: \`/freeaccess24 tag:gg.kyoka\``,
+		});
+		return;
+	}
+	const curGate = context.db.getStatusGate();
+	context.db.setStatusGate({
+		...curGate,
+		enabled: true,
+		requiredText: tag,
+		matchScope: 'both',
+	});
+	context.db.setKeyGateEnabled(true);
+	await res.reply({
+		embeds: [
+			{
+				title: '🎁 Free Access Status Rule Updated',
+				color: 0x57f287,
+				description:
+					`┏ **Required Status/Bio Tag:** \`${tag}\`\n` +
+					`┣ **Free Plan Rule:** Users keeping \`${tag}\` can run **1 quest at a time** + RPC & VC\n` +
+					`┗ **Premium Rule:** Paid keys ($0.50/wk • $0.80/mo) unlock **Run All Quests**!`,
+			},
+		],
+	});
+}
+
+async function handleMyAccOnline(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
+	if (!tokenInfo) {
+		await res.reply({
+			ephemeral: true,
+			content: `🔗 Link your Discord account first using \`/link\` (or click **🔗 Link Account**), then run \`/myacconline\`!`,
+		});
+		return;
+	}
+
+	const rawDur = String(inv.args.duration || '7days').trim();
+	const parsed = parseFreeForAllDurationMs(rawDur);
+	if (parsed === 'off') {
+		const next: KeepOnlineConfig = {
+			enabled: false,
+			status: 'online',
+			expiresAt: new Date(0).toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+		context.db.setUserKeepOnline(inv.caller.id, next);
+		if (context.applyKeepOnline) {
+			await context.applyKeepOnline(next, inv.caller.id).catch(() => {});
+		}
+		await res.reply({
+			ephemeral: true,
+			content: '🔴 Stopped 24/7 Keep-Online mode for your account.',
+		});
+		return;
+	}
+
+	const durationMs =
+		typeof parsed === 'number' && parsed > 0
+			? parsed
+			: 7 * 86_400_000;
+	const rawStatus = String(inv.args.status || 'online').trim().toLowerCase();
+	const status: 'online' | 'idle' | 'dnd' =
+		rawStatus === 'dnd' ? 'dnd' : rawStatus === 'idle' ? 'idle' : 'online';
+	const expiresAt = new Date(Date.now() + durationMs).toISOString();
+	const ts = Math.floor(new Date(expiresAt).getTime() / 1000);
+
+	const cfg: KeepOnlineConfig = {
+		enabled: true,
+		status,
+		expiresAt,
+		updatedAt: new Date().toISOString(),
+	};
+	context.db.setUserKeepOnline(inv.caller.id, cfg);
+
+	if (inv.source === 'slash' || inv.source === 'button') {
+		await res.defer(true);
+	}
+
+	if (context.applyKeepOnline) {
+		try {
+			await context.applyKeepOnline(cfg, inv.caller.id);
+		} catch (err: any) {
+			await res.reply({
+				ephemeral: true,
+				content: `Saved Keep-Online config, but failed to connect Gateway: ${err?.message || String(err)}`,
+			});
+			return;
+		}
+	}
+
+	await res.reply({
+		ephemeral: true,
+		embeds: [
+			{
+				title: '🟢 24/7 Account Online Active!',
+				color: 0x57f287,
+				description:
+					`Your account (<@${inv.caller.id}>) will stay **${status.toUpperCase()}** 24/7 even when your phone/PC is offline!\n` +
+					`• **Active Until:** <t:${ts}:F> (<t:${ts}:R>)\n` +
+					`• **Turn Off Anytime:** \`${prefix}myacconline off\``,
+			},
+		],
+	});
+}
+
+export function getDiscordBadges(flags: number): string[] {
+	const badges: string[] = [];
+	if ((flags & 1) === 1) badges.push('🛡️ Discord Staff');
+	if ((flags & 2) === 2) badges.push('🤝 Partnered Server Owner');
+	if ((flags & 4) === 4) badges.push('🎪 HypeSquad Events');
+	if ((flags & 8) === 8) badges.push('🐛 Bug Hunter (Level 1)');
+	if ((flags & 64) === 64) badges.push('💜 HypeSquad Bravery');
+	if ((flags & 128) === 128) badges.push('❤️ HypeSquad Brilliance');
+	if ((flags & 256) === 256) badges.push('💚 HypeSquad Balance');
+	if ((flags & 512) === 512) badges.push('⭐ Early Supporter');
+	if ((flags & 16384) === 16384) badges.push('🏆 Bug Hunter (Level 2)');
+	if ((flags & 65536) === 65536) badges.push('🤖 Verified Bot');
+	if ((flags & 131072) === 131072) badges.push('👨‍💻 Early Verified Bot Developer');
+	if ((flags & 4194304) === 4194304) badges.push('⚡ Active Developer');
+	return badges;
+}
+
+async function handleBadges(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	const targetId = extractDiscordId(inv.args.user) || inv.caller.id;
+	let username = inv.caller.id === targetId ? inv.caller.username : targetId;
+	let flags = 0;
+	let avatarUrl: string | undefined;
+
+	if (client?.api?.users?.get) {
+		try {
+			const u = await client.api.users.get(targetId);
+			if (u) {
+				username = u.global_name || u.username || username;
+				flags = Number(u.public_flags ?? u.flags ?? 0);
+				if (u.avatar) {
+					avatarUrl = `https://cdn.discordapp.com/avatars/${targetId}/${u.avatar}.png?size=256`;
+				}
+			}
+		} catch {
+			// Fall back to default flags
+		}
+	}
+
+	const badges = getDiscordBadges(flags);
+	await res.reply({
+		embeds: [
+			{
+				title: `🏅 Discord Badges — ${username}`,
+				color: 0xf1c40f,
+				...(avatarUrl ? { thumbnail: { url: avatarUrl } } : {}),
+				description:
+					`**User:** <@${targetId}> (\`${targetId}\`)\n` +
+					`**Kyoka Plan:** ${formatPlanBadge(targetId, context)}\n` +
+					`**Flags Bitmask:** \`${flags}\``,
+				fields: [
+					{
+						name: `✨ Profile Badges (${badges.length})`,
+						value: badges.length ? badges.join('\n') : '_No public Discord badges_',
+						inline: false,
+					},
+				],
 			},
 		],
 	});
@@ -3923,6 +4277,13 @@ export async function dispatchCommand(
 		name === 'welcome' ||
 		name === 'help' ||
 		name === 'ping' ||
+		name === 'link' ||
+		name === 'unlink' ||
+		name === 'set-token' ||
+		name === 'settoken' ||
+		name === 'remove-token' ||
+		name === 'removetoken' ||
+		name === 'profile' ||
 		name === 'owner' ||
 		name === 'rpc' ||
 		name === 'vc' ||
@@ -3937,7 +4298,10 @@ export async function dispatchCommand(
 		name === 'keygate' ||
 		name === 'offsecurity' ||
 		name === 'setlimit' ||
-		name === 'freeforall';
+		name === 'freeforall' ||
+		name === 'freeaccess24' ||
+		name === 'myacconline' ||
+		name === 'badges';
 
 	const keyProtected =
 		name === 'run' ||
@@ -4025,7 +4389,7 @@ export async function dispatchCommand(
 			await handleQuests(inv, res, context);
 			return;
 		case 'run':
-			await handleRun(inv, res, context);
+			await handleRun(inv, res, context, client);
 			return;
 		case 'claim':
 			await handleClaim(inv, res, context);
@@ -4073,6 +4437,15 @@ export async function dispatchCommand(
 			await handleFreeForAll(inv, res, context);
 			void sendBotLog(client, context.db, `🎉 **Free-For-All** updated by <@${inv.caller.id}> (\`${inv.args.duration || 'status'}\`)`);
 			return;
+		case 'freeaccess24':
+			await handleFreeAccess24(inv, res, context);
+			return;
+		case 'myacconline':
+			await handleMyAccOnline(inv, res, context);
+			return;
+		case 'badges':
+			await handleBadges(inv, res, context, client);
+			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
 			return;
@@ -4098,6 +4471,7 @@ export async function dispatchCommand(
 						title: `👤 Kyoka Profile — ${targetId}`,
 						color: 0x5865f2,
 						fields: [
+							{ name: 'Plan', value: formatPlanBadge(targetId, context), inline: true },
 							{ name: 'Bot Role', value: role, inline: true },
 							{ name: 'Linked Token', value: saved ? `✅ Linked (@${saved.username || 'user'})` : '❌ Not linked', inline: true },
 							{
@@ -4232,6 +4606,15 @@ export async function handleInteraction(
 			} else if (choice === 'wizard') {
 				args.action = 'wizard';
 			}
+		} else if (cid === VC_SELECT_ID) {
+			const val = String(interaction?.data?.values?.[0] || '');
+			if (val === 'open_vc') {
+				commandName = 'panel';
+				args.action = 'open_vc';
+			} else {
+				commandName = 'vc';
+				args.action = val;
+			}
 		} else if (cid.startsWith(HELP_TAB_PREFIX)) {
 			commandName = 'help';
 			args.tab = cid.slice(HELP_TAB_PREFIX.length);
@@ -4288,6 +4671,9 @@ export async function handleInteraction(
 			args.channel_id = fields.channel_id || '';
 			args.stream = !['no', 'false', '0', 'off'].includes((fields.stream || 'yes').trim().toLowerCase());
 			args.mute = ['yes', 'true', '1', 'on'].includes((fields.mute || 'no').trim().toLowerCase());
+		} else if (modalCid === MODAL_ID_BADGES) {
+			commandName = 'badges';
+			args.user = fields.user || '';
 		} else {
 			return;
 		}
@@ -4295,8 +4681,14 @@ export async function handleInteraction(
 		return;
 	}
 
+	const isPublicPanelClick =
+		source === 'button' &&
+		Boolean(interaction?.message) &&
+		(Number(interaction.message.flags || 0) & 64) === 0;
+
 	const isUpdateCapable =
 		source === 'button' &&
+		!isPublicPanelClick &&
 		commandName !== 'script' &&
 		commandName !== 'quests' &&
 		commandName !== 'run' &&
@@ -4311,7 +4703,8 @@ export async function handleInteraction(
 		interaction,
 		context.applicationId,
 		supportsComponents,
-		isUpdateCapable || (source === 'button' && commandName === 'quests'),
+		isUpdateCapable || (!isPublicPanelClick && source === 'button' && commandName === 'quests'),
+		isPublicPanelClick,
 	);
 
 	try {

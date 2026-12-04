@@ -27,6 +27,7 @@ import {
 import {
 	COMMAND_DOCS,
 	KYOKA_SLASH_COMMANDS,
+	getDiscordBadges,
 	handleInteraction,
 	registerSlashCommands,
 	type CommandRuntimeContext,
@@ -141,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (30)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (33)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 30);
-		assert.equal(commandsJson.commands.length, 30);
+		assert.equal(commandsJson.total, 33);
+		assert.equal(commandsJson.commands.length, 33);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -383,7 +384,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 30);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 33);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -473,13 +474,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 30);
+		assert.equal(syncedGlobal.length, 33);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 30);
+		assert.equal(syncedGuild.length, 33);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -851,7 +852,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 5);
+		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 6);
 
 		const beforeHub = messagesCreated.length;
 		await handlePrefixMessage(
@@ -899,12 +900,54 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.equal(db.isFreeForAllActive(), false);
 
-		// Voice Channel Join + Live Stream (prefix & slash) + persistence
+		// *freeaccess24 gg.kyoka + *myacconline 7days + public panel click responds ephemerally (flags: 64)
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-fa24', channel_id: 'ch1', guild_id: 'g1', content: '!freeaccess24 gg.kyoka', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getStatusGate().requiredText, 'gg.kyoka');
+		assert.equal(db.getStatusGate().enabled, true);
+
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'pub-pan-click',
+				token: 'tok-pub-pan',
+				application_id: 'app-123',
+				user: { id: 'u-caller', username: 'Caller' },
+				message: { id: 'panel-msg-1', flags: 0 },
+				data: { custom_id: 'kyoka_panel:open_rpc' },
+			},
+			context,
+		);
+		assert.equal(replies.at(-1).payload.flags, 64);
+
+		// Voice Channel Join + Live Stream (prefix & slash) + persistence + *myacconline 7days + /badges
 		await handleInteraction(
 			mockClient,
 			makeIx('link', [{ name: 'token', value: 'token-vc-user' }], 'u-caller'),
 			context,
 		);
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-online7', channel_id: 'ch1', guild_id: 'g1', content: '!myacconline 7days', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getUserKeepOnline('u-caller')?.active, true);
+
+		assert.ok(getDiscordBadges(1 | 64 | 512 | 131072).some((b) => b.includes('Discord Staff')));
+		assert.ok(getDiscordBadges(1 | 64 | 512 | 131072).some((b) => b.includes('Early Supporter')));
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-badges', channel_id: 'ch1', guild_id: 'g1', content: '!badges', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('Discord Badges'));
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },

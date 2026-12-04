@@ -321,6 +321,20 @@ function buildArgsForCommand(
 				args.duration = rawTail || positional[0];
 			}
 			return { commandName: 'freeforall', args };
+		case 'freeaccess24':
+		case 'freeaccess':
+			if (!args.tag && positional[0]) args.tag = rawTail || positional[0];
+			return { commandName: 'freeaccess24', args };
+		case 'myacconline':
+		case 'keepalive':
+		case 'stayonline':
+			if (!args.duration && positional[0]) args.duration = positional[0];
+			if (!args.status && positional[1]) args.status = positional[1];
+			return { commandName: 'myacconline', args };
+		case 'badges':
+		case 'badge':
+			if (!args.user && positional[0]) args.user = positional[0];
+			return { commandName: 'badges', args };
 		default:
 			return { commandName: command, args };
 	}

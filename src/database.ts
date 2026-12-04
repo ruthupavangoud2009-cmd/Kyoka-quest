@@ -103,6 +103,13 @@ export interface UserSubscriptionRecord {
 	updated_at: string;
 }
 
+export interface KeepOnlineConfig {
+	enabled: boolean;
+	status: 'online' | 'idle' | 'dnd';
+	expiresAt: string;
+	updatedAt: string;
+}
+
 interface JsonStoreShape {
 	bot_state: Record<string, string>;
 	quests: Record<string, QuestRecord>;
@@ -1513,6 +1520,36 @@ export class KyokaDatabase {
 
 	setLogChannelId(channelId: string | null): void {
 		this.setSetting('log_channel_id', channelId ? channelId.trim() : '');
+	}
+
+	getUserKeepOnline(discordUserId: string): (KeepOnlineConfig & { active: boolean }) | null {
+		const raw = this.getSetting(`user_online:${discordUserId}`);
+		if (!raw) return null;
+		try {
+			const parsed = JSON.parse(raw) as KeepOnlineConfig;
+			const active = Boolean(parsed.enabled) && new Date(parsed.expiresAt).getTime() > Date.now();
+			return { ...parsed, active };
+		} catch {
+			return null;
+		}
+	}
+
+	setUserKeepOnline(discordUserId: string, cfg: KeepOnlineConfig): void {
+		this.setSetting(
+			`user_online:${discordUserId}`,
+			JSON.stringify({ ...cfg, updatedAt: new Date().toISOString() }),
+		);
+	}
+
+	listUserKeepOnlineConfigs(): { discordUserId: string; config: KeepOnlineConfig }[] {
+		const out: { discordUserId: string; config: KeepOnlineConfig }[] = [];
+		for (const u of this.listUserConfigs()) {
+			const cfg = this.getUserKeepOnline(u.discord_user_id);
+			if (cfg && cfg.active) {
+				out.push({ discordUserId: u.discord_user_id, config: cfg });
+			}
+		}
+		return out;
 	}
 
 	getUserWallet(discordUserId: string): UserWalletRecord | null {

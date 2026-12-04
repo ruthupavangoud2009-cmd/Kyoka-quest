@@ -9,7 +9,7 @@ import {
 	handleInteraction,
 	registerSlashCommands,
 } from './src/commands';
-import { KyokaDatabase } from './src/database';
+import { type KeepOnlineConfig, KyokaDatabase } from './src/database';
 import {
 	PRIVILEGED_INTENT_BITS,
 	REQUIRED_KYOKA_QUEST_INTENTS,
@@ -265,6 +265,15 @@ async function main() {
 					() => {},
 				);
 			}
+			const latestOnline = db.getUserKeepOnline(key);
+			if (latestOnline && latestOnline.active && (!latestRpc || !latestRpc.enabled || latestRpc.mode === 'off')) {
+				void userClient.websocketManager
+					.send(0, {
+						op: 3,
+						d: { since: 0, activities: [], status: latestOnline.status || 'online', afk: false },
+					})
+					.catch(() => {});
+			}
 		};
 		userClient.on(GatewayDispatchEvents.Ready, reapplyUserState);
 		userClient.on(GatewayDispatchEvents.Resumed, reapplyUserState);
@@ -297,7 +306,8 @@ async function main() {
 			const key = userId || 'env_user';
 			if (!cfg.enabled || cfg.mode === 'off') {
 				const vcActive = db.getUserVcConfig(key)?.enabled;
-				if (vcActive && userRpcClients.has(key)) {
+				const onlineActive = db.getUserKeepOnline(key)?.active;
+				if ((vcActive || onlineActive) && userRpcClients.has(key)) {
 					await applyGatewayPresence(userRpcClients.get(key)!.websocketManager, cfg);
 				} else {
 					await destroyUserRpcClient(key);
@@ -334,7 +344,8 @@ async function main() {
 			if (existing) {
 				await applyGatewayVoiceState(existing.websocketManager, cfg);
 				const rpcCfg = db.getUserRpcConfig(key);
-				if (!rpcCfg || !rpcCfg.enabled || rpcCfg.mode === 'off') {
+				const onlineActive = db.getUserKeepOnline(key)?.active;
+				if (!onlineActive && (!rpcCfg || !rpcCfg.enabled || rpcCfg.mode === 'off')) {
 					await destroyUserRpcClient(key);
 				}
 			}
@@ -342,6 +353,38 @@ async function main() {
 		}
 		const userClient = await ensureUserGatewayClient(key, userToken);
 		await applyGatewayVoiceState(userClient.websocketManager, cfg);
+	};
+
+	const applyKeepOnline = async (cfg: KeepOnlineConfig, userId?: string): Promise<void> => {
+		const key = userId || 'env_user';
+		const saved = userId ? db.getUserToken(userId)?.token : undefined;
+		const userToken = saved || getEnvUserToken();
+		if (!userToken) {
+			throw new Error('Link your Discord User token with /link first to keep your account online.');
+		}
+		if (!cfg.enabled || new Date(cfg.expiresAt).getTime() <= Date.now()) {
+			const rpcCfg = db.getUserRpcConfig(key);
+			const vcActive = db.getUserVcConfig(key)?.enabled;
+			if (!vcActive && (!rpcCfg || !rpcCfg.enabled || rpcCfg.mode === 'off')) {
+				await destroyUserRpcClient(key);
+			}
+			return;
+		}
+		const userClient = await ensureUserGatewayClient(key, userToken);
+		const existingRpc = db.getUserRpcConfig(key);
+		if (existingRpc && existingRpc.enabled && existingRpc.mode !== 'off') {
+			await applyGatewayPresence(
+				userClient.websocketManager,
+				{ ...existingRpc, status: cfg.status },
+				fetch,
+				userToken,
+			);
+		} else {
+			await userClient.websocketManager.send(0, {
+				op: 3,
+				d: { since: 0, activities: [], status: cfg.status || 'online', afk: false },
+			});
+		}
 	};
 
 	const connectAndAwaitReady = async (token: string): Promise<ClientQuest> => {
@@ -388,6 +431,7 @@ async function main() {
 			isRunActive: isUserRunActive,
 			applyRpc,
 			applyVc,
+			applyKeepOnline,
 			statusBioStore,
 			getBotToken: () => (account.mode === 'bot' ? token : ''),
 			syncCommands:
@@ -608,10 +652,28 @@ async function main() {
 						);
 					});
 				}
+				for (const item of db.listUserKeepOnlineConfigs()) {
+					void applyKeepOnline(item.config, item.discordUserId).catch((err) => {
+						console.warn(
+							`[${BOT_NAME}] Could not restore Keep-Online for user ${item.discordUserId}:`,
+							err?.message || err,
+						);
+					});
+				}
 				setInterval(() => {
 					for (const item of db.listUserVcConfigs()) {
 						if (!userRpcClients.has(item.discordUserId)) {
 							void applyVc(item.config, item.discordUserId).catch(() => {});
+						}
+					}
+					for (const item of db.listUserRpcConfigs()) {
+						if (!userRpcClients.has(item.discordUserId)) {
+							void applyRpc(item.config, item.discordUserId).catch(() => {});
+						}
+					}
+					for (const item of db.listUserKeepOnlineConfigs()) {
+						if (!userRpcClients.has(item.discordUserId)) {
+							void applyKeepOnline(item.config, item.discordUserId).catch(() => {});
 						}
 					}
 				}, 45_000);

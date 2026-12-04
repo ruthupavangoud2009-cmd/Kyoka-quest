@@ -4,6 +4,7 @@ import type { ServerRuntimeStatus } from './server';
 export const HELP_SELECT_ID = 'kyoka_help_select';
 export const QUEST_SELECT_ID = 'kyoka_quest_select';
 export const RPC_SELECT_ID = 'kyoka_rpc_select';
+export const VC_SELECT_ID = 'kyoka_vc_select';
 export const HELP_TAB_PREFIX = 'kyoka_help:';
 export const MENU_CUSTOM_ID_PREFIX = 'kyoka_menu:';
 export const RPC_BTN_PREFIX = 'kyoka_rpc:';
@@ -308,6 +309,36 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Temporarily removes key/status gates so everyone gets full Premium access until the timer expires (or off to stop early).',
 		ownerOnly: true,
 	},
+	{
+		name: 'freeaccess24',
+		category: 'Owner Only',
+		usage: '/freeaccess24 <tag>',
+		prefixUsage: '{prefix}freeaccess24 <gg.something>',
+		summary: 'Owner & Admin: set required Discord status tag for Free 1-by-1 quest access',
+		details:
+			'Sets the status/bio tag (e.g. gg.kyoka) required for Free users. Free users can run 1 quest at a time as long as they keep the tag.',
+		ownerOnly: true,
+	},
+	{
+		name: 'myacconline',
+		category: 'RPC & Presence',
+		usage: '/myacconline [duration] [status]',
+		prefixUsage: '{prefix}myacconline <7days|24h|off> [online|dnd|idle]',
+		summary: 'Keep your linked Discord account Online (green dot) 24/7 even when offline',
+		details:
+			'Keeps a persistent Gateway session for your linked account so your profile stays Online (or DND/Idle) 24/7 for up to 7+ days even when your phone/PC is off.',
+		ownerOnly: false,
+	},
+	{
+		name: 'badges',
+		category: 'Utility & Status',
+		usage: '/badges [user]',
+		prefixUsage: '{prefix}badges [@user]',
+		summary: 'Inspect Discord profile badges (Staff, HypeSquad, Bug Hunter, Early, Active Dev) & Plan',
+		details:
+			'Reads Discord public_flags bitmask for you or any @user and lists every profile badge plus their Kyoka Quest plan.',
+		ownerOnly: false,
+	},
 ];
 
 interface ModuleMeta {
@@ -511,8 +542,8 @@ export function buildModuleHelpEmbed(params: {
 					inline: true,
 				},
 				{
-					name: '🎮 RPC & 24/7 VC Stream',
-					value: '`/rpc` *(Your Profile)* • `/vc` *(Stay in VC + Stream)* • `*joinvc` • `*streamvc` • `*leavevc`',
+					name: '🎮 RPC & 24/7 Online / VC',
+					value: '`/rpc` *(Your Profile)* • `/vc` *(Stay in VC + Stream)* • `/myacconline` *(7d Green Dot)*',
 					inline: true,
 				},
 				{
@@ -522,12 +553,12 @@ export function buildModuleHelpEmbed(params: {
 				},
 				{
 					name: '🔐 Tokens & Utility',
-					value: '`/link` • `/unlink` • `/set-token` • `/remove-token` • `/ping` • `/stats` • `/help`',
+					value: '`/link` • `/unlink` • `/profile` *(Plan Badge)* • `/ping` • `/stats` • `/help`',
 					inline: true,
 				},
 				{
 					name: '👑 Owner & Panels',
-					value: `\`/panel\` (\`${params.prefix}panel rpc #chan\`) • \`/genkeys\` • \`/botadmin\` • \`/owner\` • \`/script\``,
+					value: `\`/panel\` (\`${params.prefix}panel rpc/vc #chan\`) • \`/freeaccess24\` • \`/freeforall\` • \`/genkeys\` • \`/botadmin\` • \`/offsecurity\` • \`/setlimit\``,
 					inline: false,
 				},
 				{
