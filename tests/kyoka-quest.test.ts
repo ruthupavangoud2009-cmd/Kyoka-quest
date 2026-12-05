@@ -1258,75 +1258,156 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	}
 });
 
-test('Supabase HTTPS REST (IPv4) hydrates & persists state, tickets, and reseller configs', async () => {
-	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-supa-rest-'));
-	const dbPath = path.join(tmpDir, 'kyoka-quest.db');
+test('Supabase HTTPS REST (IPv4) full CRUD & restart persistence across all tables', async () => {
+	const tmpDir1 = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-supa-1-'));
+	const tmpDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-supa-2-'));
 	const origFetch = globalThis.fetch;
 	const origSupaUrl = process.env.SUPABASE_URL;
-	const origSupaKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-	const restWrites: Array<{ url: string; method: string; body?: any }> = [];
+	const origSupaKey = process.env.SUPABASE_SECRET_KEY;
+
+	// Stateful simulated Supabase PostgREST tables
+	const remoteTables: Record<string, Map<string, any>> = {
+		bot_state: new Map([['bot_prefix', { key: 'bot_prefix', value: '!', updated_at: new Date().toISOString() }]]),
+		quests: new Map(),
+		cycle_logs: new Map(),
+		user_configs: new Map(),
+		user_wallets: new Map(),
+		crypto_sweeps: new Map(),
+		license_keys: new Map(),
+		user_subscriptions: new Map(),
+	};
+	const pkMap: Record<string, string> = {
+		bot_state: 'key',
+		quests: 'quest_id',
+		cycle_logs: 'id',
+		user_configs: 'discord_user_id',
+		user_wallets: 'discord_user_id',
+		crypto_sweeps: 'tx_hash',
+		license_keys: 'key_code',
+		user_subscriptions: 'discord_user_id',
+	};
 
 	globalThis.fetch = (async (url: any, init?: any) => {
 		const u = String(url);
 		if (u.includes('.supabase.co/rest/v1/')) {
 			const method = String(init?.method || 'GET').toUpperCase();
+			const afterV1 = u.split('/rest/v1/')[1] || '';
+			const [table, queryStr = ''] = afterV1.split('?');
+			const store = remoteTables[table];
+			const pk = pkMap[table];
+			if (!store || !pk) return { ok: false, status: 404, text: async () => 'Not found' } as any;
+
 			if (method === 'GET') {
-				if (u.includes('bot_state?')) {
-					return {
-						ok: true,
-						json: async () => [
-							{ key: 'bot_prefix', value: '!', updated_at: new Date().toISOString() },
-						],
-					} as any;
+				return { ok: true, json: async () => Array.from(store.values()) } as any;
+			}
+			if (method === 'POST') {
+				const body = JSON.parse(String(init?.body || '{}'));
+				store.set(String(body[pk]), body);
+				return { ok: true, json: async () => [body] } as any;
+			}
+			if (method === 'PATCH') {
+				const body = JSON.parse(String(init?.body || '{}'));
+				const eqMatch = /=eq\.([^&]+)/.exec(queryStr);
+				const idVal = eqMatch ? decodeURIComponent(eqMatch[1]) : '';
+				const prev = store.get(idVal) || {};
+				store.set(idVal, { ...prev, ...body });
+				return { ok: true, json: async () => [] } as any;
+			}
+			if (method === 'DELETE') {
+				const eqMatch = /=eq\.([^&]+)/.exec(queryStr);
+				if (eqMatch) {
+					store.delete(decodeURIComponent(eqMatch[1]));
+				} else {
+					store.clear();
 				}
 				return { ok: true, json: async () => [] } as any;
 			}
-			restWrites.push({
-				url: u,
-				method,
-				body: init?.body ? JSON.parse(String(init.body)) : undefined,
-			});
-			return { ok: true, json: async () => [] } as any;
 		}
 		return origFetch(url, init);
 	}) as any;
 
 	process.env.SUPABASE_URL = 'https://mockproj.supabase.co';
-	process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock-service-role-key';
+	process.env.SUPABASE_SECRET_KEY = 'sb_secret_mock_key';
 
-	const db = new KyokaDatabase(dbPath);
+	const db1 = new KyokaDatabase(path.join(tmpDir1, 'kyoka-quest.db'));
+	const db2 = new KyokaDatabase(path.join(tmpDir2, 'kyoka-quest.db'));
 	try {
-		await db.init();
-		assert.equal(db.pgEnabled, true);
-		assert.equal(db.pgMode, 'supabase_rest');
-		assert.equal(db.getPrefix(), '!');
+		await db1.init();
+		assert.equal(db1.pgEnabled, true);
+		assert.equal(db1.pgMode, 'supabase_rest');
+		assert.equal(db1.getPrefix(), '!');
 
-		db.saveTicket({
-			ticketId: 'tkt_test_1',
-			channelId: 'ch_ticket_1',
-			guildId: 'g_reseller_1',
-			userId: 'u_buyer_1',
+		// Insert across all domains
+		db1.saveUserToken('u100', 'user-tok-1', 'User100', true);
+		db1.saveUserToken('u200', 'user-tok-2', 'User200', true);
+		db1.addReseller('reseller-1');
+		db1.setResellerConfig({
+			guildId: 'g-1',
+			ownerId: 'reseller-1',
+			price7dUsd: 0.3,
+			price1mUsd: 0.5,
+			freeTag: '.gg/test',
+			ltcAddress: 'ltc1qreseller',
+			botName: 'ResellerBot',
+			updatedAt: new Date().toISOString(),
+		});
+		db1.addAllowedServer('g-1');
+		const key = db1.createLicenseKey({ plan: 'premium_7d', createdBy: 'reseller-1' });
+		const red = db1.redeemLicenseKey(key.key_code, 'u100');
+		assert.equal(red.ok, true);
+		db1.saveTicket({
+			ticketId: 'tkt_1',
+			channelId: 'ch_1',
+			guildId: 'g-1',
+			userId: 'u100',
 			plan: 'premium_7d',
 			priceUsd: 0.3,
-			ltcAddress: 'ltc1qtest',
-			resellerId: 'u_reseller_1',
+			ltcAddress: 'ltc1qreseller',
+			resellerId: 'reseller-1',
 			status: 'open',
 			createdAt: new Date().toISOString(),
 			updatedAt: new Date().toISOString(),
 		});
-		await db.flushPostgres();
+		db1.upsertQuest({ quest_id: 'q_1', quest_name: 'Play Game', app_name: 'App1', task_types: ['PLAY_ON_DESKTOP'], status: 'completed' });
+		db1.addActivityLog({ userId: 'u100', username: 'User100', action: 'Hours Played', status: 'ok', detail: '50h' });
+		db1.saveUserWallet('u100', '0xabc', 'privkey123');
+		db1.recordConfirmedSweep({
+			txHash: '0xtx1',
+			discordUserId: 'u100',
+			fromAddress: '0xabc',
+			toAddress: '0xmaster',
+			amountWei: '1000',
+			amountNative: '0.001',
+			usdValue: 2.5,
+		});
 
-		assert.equal(db.getTicket('ch_ticket_1')?.ticketId, 'tkt_test_1');
-		assert.ok(
-			restWrites.some((w) => w.url.includes('bot_state') && w.body?.key === 'tickets_map'),
-		);
+		// Update & Delete
+		db1.updateTicket('tkt_1', { status: 'paid', keyCode: key.key_code });
+		db1.removeUserToken('u200');
+		await db1.flushPostgres();
+		db1.close();
+
+		// Restart simulation with a fresh local DB path (hydrates 100% from Supabase)
+		await db2.init();
+		assert.equal(db2.pgEnabled, true);
+		assert.equal(db2.getUserToken('u100')?.token, 'user-tok-1');
+		assert.equal(db2.getUserToken('u200'), null); // deleted!
+		assert.equal(db2.isReseller('reseller-1'), true);
+		assert.equal(db2.getResellerConfig('g-1')?.botName, 'ResellerBot');
+		assert.equal(db2.isServerAllowed('g-1'), true);
+		assert.equal(db2.getUserSubscription('u100')?.active, true);
+		assert.equal(db2.getTicket('ch_1')?.status, 'paid');
+		assert.equal(db2.getRecentQuests(5)[0]?.quest_id, 'q_1');
+		assert.equal(db2.getActivityLogs(5)[0]?.action, 'Hours Played');
+		assert.equal(remoteTables.crypto_sweeps.has('0xtx1'), true);
 	} finally {
-		db.close();
+		db2.close();
 		globalThis.fetch = origFetch;
 		if (origSupaUrl === undefined) delete process.env.SUPABASE_URL;
 		else process.env.SUPABASE_URL = origSupaUrl;
-		if (origSupaKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-		else process.env.SUPABASE_SERVICE_ROLE_KEY = origSupaKey;
-		fs.rmSync(tmpDir, { recursive: true, force: true });
+		if (origSupaKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+		else process.env.SUPABASE_SECRET_KEY = origSupaKey;
+		fs.rmSync(tmpDir1, { recursive: true, force: true });
+		fs.rmSync(tmpDir2, { recursive: true, force: true });
 	}
 });

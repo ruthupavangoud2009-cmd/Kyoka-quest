@@ -6,6 +6,7 @@ import { UserStatusBioStore } from './src/bioGate';
 import { ClientQuest } from './src/client';
 import {
 	type CommandRuntimeContext,
+	DEFAULT_OWNER_IDS,
 	handleInteraction,
 	registerSlashCommands,
 } from './src/commands';
@@ -473,11 +474,12 @@ async function main() {
 					}
 				}
 			};
-			if (!db.pgEnabled && (process.env.DATABASE_URL || process.env.POSTGRES_URL || db.pgError)) {
+			if (!db.pgEnabled) {
 				void notifyOwnerAlert(
 					'supabase_down',
 					'🚨 Kyoka Alert: Supabase Disconnected',
-					`PostgreSQL is not connected (\`${db.pgError || 'DATABASE_URL failed'}\`). Using temporary local storage.\nFix: In Supabase click **Connect -> Session Pooler (IPv4)** and paste into Render \`DATABASE_URL\`.`,
+					`Supabase is NOT connected (\`${db.pgError || 'Missing SUPABASE_URL + SUPABASE_SECRET_KEY'}\`).\n` +
+						`Fix: Set \`SUPABASE_URL\` + \`SUPABASE_SECRET_KEY\` (or \`SUPABASE_SERVICE_ROLE_KEY\`) in Render Environment and run \`supabase_schema.sql\` in Supabase SQL Editor.`,
 				);
 			}
 			try {

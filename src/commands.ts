@@ -1028,7 +1028,7 @@ export interface CommandInvocation {
 	args: Record<string, any>;
 }
 
-const DEFAULT_OWNER_IDS = ['1505515188991033409'];
+export const DEFAULT_OWNER_IDS = ['1505515188991033409'];
 
 export function extractDiscordId(raw: string | undefined): string {
 	return String(raw || '')
@@ -1435,9 +1435,12 @@ function uiBox(title: string, lines: string[]): string {
 }
 
 function formatDbBadge(db: KyokaDatabase): string {
+	if (db.pgEnabled && db.pgMode === 'supabase_rest') {
+		return '🟢 **Supabase HTTPS (IPv4)** (`Synced`)';
+	}
 	if (db.pgEnabled) return '🟢 **Supabase PostgreSQL** (`Synced`)';
-	if (db.pgError) return `🔴 **Local SQLite** (\`PG Err: ${db.pgError.slice(0, 45)}\`)`;
-	return `🟡 **Local ${db.engine.toUpperCase()}**`;
+	if (db.pgError) return `🔴 **Supabase Disconnected** (\`${db.pgError.slice(0, 60)}\`)`;
+	return `🔴 **Supabase Not Configured** (Local \`${db.engine.toUpperCase()}\`)`;
 }
 
 async function handleStats(

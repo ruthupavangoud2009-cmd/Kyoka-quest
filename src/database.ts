@@ -559,11 +559,11 @@ export class KyokaDatabase {
 					plan: params[1],
 					duration_hours: params[2],
 					created_by: params[3],
-					redeemed_by: params[4],
-					redeemed_at: params[5],
-					expires_at: params[6],
-					tx_ref: params[7],
-					created_at: params[8],
+					redeemed_by: null,
+					redeemed_at: null,
+					expires_at: null,
+					tx_ref: params[4] ?? null,
+					created_at: params[5],
 				}),
 			});
 			return;
@@ -617,10 +617,9 @@ export class KyokaDatabase {
 			rawCandidates.find((v) => /^postgres(?:ql)?:\/\//i.test(v)) || rawCandidates[0] || '';
 		if (!pgUrl) {
 			await this.initSupabaseRestIfConfigured();
-			if (!this.pgEnabled) {
-				console.warn(
-					'[Kyoka DB] DATABASE_URL not set — using local storage only. Set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (IPv4 HTTPS) or Session Pooler DATABASE_URL for permanent Supabase persistence!',
-				);
+			if (!this.pgEnabled && !this.pgError) {
+				this.pgError = 'Supabase not configured (set SUPABASE_URL + SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY)';
+				console.error(`[Kyoka DB] ERROR: ${this.pgError}`);
 			}
 			return;
 		}
@@ -748,228 +747,26 @@ export class KyokaDatabase {
 				);
 			`);
 
-			const [stateRes, questRes, cycleRes, userRes, walletRes, keyRes, subRes] = await Promise.all([
+			const [stateRes, questRes, cycleRes, userRes, walletRes, sweepRes, keyRes, subRes] = await Promise.all([
 				pool.query('SELECT key, value, updated_at FROM bot_state'),
 				pool.query('SELECT * FROM quests'),
 				pool.query('SELECT * FROM cycle_logs ORDER BY id DESC LIMIT 50'),
 				pool.query('SELECT * FROM user_configs'),
 				pool.query('SELECT * FROM user_wallets'),
+				pool.query('SELECT * FROM crypto_sweeps'),
 				pool.query('SELECT * FROM license_keys'),
 				pool.query('SELECT * FROM user_subscriptions'),
 			]);
-
-			// Hydrate Postgres -> local cache before enabling pgPool write-through
-			for (const r of stateRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							'INSERT INTO bot_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-						)
-						.run(r.key, r.value, r.updated_at);
-				} else {
-					this.jsonData.bot_state[r.key] = r.value;
-				}
-			}
-
-			for (const q of questRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO quests (quest_id, quest_name, app_name, task_types, status, attempts, enrolled_at, completed_at, last_error, updated_at)
-							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-							 ON CONFLICT(quest_id) DO UPDATE SET
-								quest_name = excluded.quest_name,
-								app_name = excluded.app_name,
-								task_types = excluded.task_types,
-								status = excluded.status,
-								attempts = excluded.attempts,
-								enrolled_at = COALESCE(excluded.enrolled_at, quests.enrolled_at),
-								completed_at = COALESCE(excluded.completed_at, quests.completed_at),
-								last_error = excluded.last_error,
-								updated_at = excluded.updated_at`,
-						)
-						.run(
-							q.quest_id,
-							q.quest_name,
-							q.app_name,
-							typeof q.task_types === 'string' ? q.task_types : JSON.stringify(q.task_types ?? []),
-							q.status,
-							Number(q.attempts ?? 0),
-							q.enrolled_at ?? null,
-							q.completed_at ?? null,
-							q.last_error ?? null,
-							q.updated_at,
-						);
-				} else {
-					this.jsonData.quests[q.quest_id] = {
-						...q,
-						attempts: Number(q.attempts ?? 0),
-						task_types: safeParseArray(q.task_types),
-					};
-				}
-			}
-
-			for (const c of cycleRes.rows || []) {
-				const cycleId = Number(c.id);
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO cycle_logs (id, started_at, finished_at, quests_found, quests_completed, quests_failed, status, summary)
-							 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-							 ON CONFLICT(id) DO NOTHING`,
-						)
-						.run(
-							cycleId,
-							c.started_at,
-							c.finished_at ?? null,
-							Number(c.quests_found ?? 0),
-							Number(c.quests_completed ?? 0),
-							Number(c.quests_failed ?? 0),
-							c.status,
-							c.summary,
-						);
-				} else if (!this.jsonData.cycle_logs.some((existing) => existing.id === cycleId)) {
-					this.jsonData.cycle_logs.push({
-						id: cycleId,
-						started_at: c.started_at,
-						finished_at: c.finished_at ?? null,
-						quests_found: Number(c.quests_found ?? 0),
-						quests_completed: Number(c.quests_completed ?? 0),
-						quests_failed: Number(c.quests_failed ?? 0),
-						status: c.status,
-						summary: c.summary,
-					});
-				}
-			}
-
-			for (const u of userRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO user_configs (discord_user_id, token_enc, discord_username, auto_run, updated_at)
-							 VALUES (?, ?, ?, ?, ?)
-							 ON CONFLICT(discord_user_id) DO UPDATE SET
-								token_enc = excluded.token_enc,
-								discord_username = excluded.discord_username,
-								auto_run = excluded.auto_run,
-								updated_at = excluded.updated_at`,
-						)
-						.run(
-							u.discord_user_id,
-							u.token_enc,
-							u.discord_username ?? null,
-							Number(u.auto_run ?? 1),
-							u.updated_at,
-						);
-				} else {
-					this.jsonData.user_configs[u.discord_user_id] = {
-						discord_user_id: u.discord_user_id,
-						token_enc: u.token_enc,
-						discord_username: u.discord_username ?? null,
-						auto_run: Number(u.auto_run ?? 1),
-						updated_at: u.updated_at,
-					};
-				}
-			}
-
-			for (const w of walletRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO user_wallets (discord_user_id, address, private_key_enc, balance_wei, balance_usd, created_at, updated_at)
-							 VALUES (?, ?, ?, ?, ?, ?, ?)
-							 ON CONFLICT(discord_user_id) DO UPDATE SET
-								address = excluded.address,
-								private_key_enc = excluded.private_key_enc,
-								balance_wei = excluded.balance_wei,
-								balance_usd = excluded.balance_usd,
-								updated_at = excluded.updated_at`,
-						)
-						.run(
-							w.discord_user_id,
-							w.address,
-							w.private_key_enc,
-							String(w.balance_wei ?? '0'),
-							Number(w.balance_usd ?? 0),
-							w.created_at,
-							w.updated_at,
-						);
-				} else {
-					this.jsonData.user_wallets = this.jsonData.user_wallets || {};
-					this.jsonData.user_wallets[w.discord_user_id] = {
-						discord_user_id: w.discord_user_id,
-						address: w.address,
-						private_key_enc: w.private_key_enc,
-						balance_wei: String(w.balance_wei ?? '0'),
-						balance_usd: Number(w.balance_usd ?? 0),
-						created_at: w.created_at,
-						updated_at: w.updated_at,
-					};
-				}
-			}
-
-			for (const k of keyRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO license_keys (key_code, plan, duration_hours, created_by, redeemed_by, redeemed_at, expires_at, tx_ref, created_at)
-							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-							 ON CONFLICT(key_code) DO UPDATE SET
-								redeemed_by = excluded.redeemed_by,
-								redeemed_at = excluded.redeemed_at,
-								expires_at = excluded.expires_at`,
-						)
-						.run(
-							k.key_code,
-							k.plan,
-							Number(k.duration_hours ?? 24),
-							k.created_by,
-							k.redeemed_by ?? null,
-							k.redeemed_at ?? null,
-							k.expires_at ?? null,
-							k.tx_ref ?? null,
-							k.created_at,
-						);
-				} else {
-					this.jsonData.license_keys = this.jsonData.license_keys || {};
-					this.jsonData.license_keys[k.key_code] = {
-						key_code: k.key_code,
-						plan: k.plan,
-						duration_hours: Number(k.duration_hours ?? 24),
-						created_by: k.created_by,
-						redeemed_by: k.redeemed_by ?? null,
-						redeemed_at: k.redeemed_at ?? null,
-						expires_at: k.expires_at ?? null,
-						tx_ref: k.tx_ref ?? null,
-						created_at: k.created_at,
-					};
-				}
-			}
-
-			for (const s of subRes.rows || []) {
-				if (this.engine === 'sqlite' && this.sqliteDb) {
-					this.sqliteDb
-						.prepare(
-							`INSERT INTO user_subscriptions (discord_user_id, plan, expires_at, key_code, updated_at)
-							 VALUES (?, ?, ?, ?, ?)
-							 ON CONFLICT(discord_user_id) DO UPDATE SET
-								plan = excluded.plan,
-								expires_at = excluded.expires_at,
-								key_code = excluded.key_code,
-								updated_at = excluded.updated_at`,
-						)
-						.run(s.discord_user_id, s.plan, s.expires_at, s.key_code, s.updated_at);
-				} else {
-					this.jsonData.user_subscriptions = this.jsonData.user_subscriptions || {};
-					this.jsonData.user_subscriptions[s.discord_user_id] = {
-						discord_user_id: s.discord_user_id,
-						plan: s.plan,
-						expires_at: s.expires_at,
-						key_code: s.key_code,
-						updated_at: s.updated_at,
-					};
-				}
-			}
+			this.hydrateRowsIntoLocalCache({
+				stateRows: stateRes.rows || [],
+				questRows: questRes.rows || [],
+				cycleRows: cycleRes.rows || [],
+				userRows: userRes.rows || [],
+				walletRows: walletRes.rows || [],
+				sweepRows: sweepRes.rows || [],
+				keyRows: keyRes.rows || [],
+				subRows: subRes.rows || [],
+			});
 
 			this.pgPool = pool;
 			this.pgMode = 'pg';
@@ -1036,13 +833,14 @@ export class KyokaDatabase {
 				const json = await r.json();
 				return Array.isArray(json) ? json : [];
 			};
-			const [stateRows, questRows, cycleRows, userRows, walletRows, keyRows, subRows] =
+			const [stateRows, questRows, cycleRows, userRows, walletRows, sweepRows, keyRows, subRows] =
 				await Promise.all([
 					fetchTable('bot_state'),
 					fetchTable('quests'),
 					fetchTable('cycle_logs', 'order=id.desc&limit=50'),
 					fetchTable('user_configs'),
 					fetchTable('user_wallets'),
+					fetchTable('crypto_sweeps'),
 					fetchTable('license_keys'),
 					fetchTable('user_subscriptions'),
 				]);
@@ -1052,6 +850,7 @@ export class KyokaDatabase {
 				cycleRows,
 				userRows,
 				walletRows,
+				sweepRows,
 				keyRows,
 				subRows,
 			});
@@ -1065,7 +864,7 @@ export class KyokaDatabase {
 			this.supabaseRestUrl = null;
 			this.supabaseRestKey = null;
 			this.pgError = err?.message || String(err);
-			console.warn(`[Kyoka DB] Supabase REST unavailable (${this.pgError})`);
+			console.error(`[Kyoka DB] ERROR: Supabase REST connection failed — ${this.pgError}`);
 		}
 	}
 
@@ -1075,6 +874,7 @@ export class KyokaDatabase {
 		cycleRows: any[];
 		userRows: any[];
 		walletRows: any[];
+		sweepRows?: any[];
 		keyRows: any[];
 		subRows: any[];
 	}): void {
@@ -1175,6 +975,27 @@ export class KyokaDatabase {
 					discord_user_id: w.discord_user_id, address: w.address, private_key_enc: w.private_key_enc,
 					balance_wei: w.balance_wei ?? '0', balance_usd: Number(w.balance_usd ?? 0),
 					created_at: w.created_at, updated_at: w.updated_at,
+				};
+			}
+		}
+		for (const sw of rows.sweepRows || []) {
+			if (this.engine === 'sqlite' && this.sqliteDb) {
+				this.sqliteDb
+					.prepare(
+						`INSERT INTO crypto_sweeps (tx_hash, discord_user_id, from_address, to_address, amount_wei, amount_native, usd_value, status, created_at)
+						 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+						 ON CONFLICT(tx_hash) DO UPDATE SET status = excluded.status`,
+					)
+					.run(
+						sw.tx_hash, sw.discord_user_id, sw.from_address, sw.to_address,
+						sw.amount_wei, sw.amount_native, Number(sw.usd_value ?? 0), sw.status, sw.created_at,
+					);
+			} else {
+				this.jsonData.crypto_sweeps = this.jsonData.crypto_sweeps || {};
+				this.jsonData.crypto_sweeps[sw.tx_hash] = {
+					tx_hash: sw.tx_hash, discord_user_id: sw.discord_user_id, from_address: sw.from_address,
+					to_address: sw.to_address, amount_wei: sw.amount_wei, amount_native: sw.amount_native,
+					usd_value: Number(sw.usd_value ?? 0), status: sw.status, created_at: sw.created_at,
 				};
 			}
 		}
