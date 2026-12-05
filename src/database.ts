@@ -1653,6 +1653,142 @@ export class KyokaDatabase {
 		this.setSetting('ltc_address', address.trim());
 	}
 
+	getBadgeMaxSettings(): {
+		freeGamesLimit: number;
+		freeDailyRuns: number;
+		premiumDailyRuns: number;
+		batch500Usd: number;
+		batch1000Usd: number;
+	} {
+		const defaults = {
+			freeGamesLimit: 100,
+			freeDailyRuns: 2,
+			premiumDailyRuns: 20,
+			batch500Usd: 0.25,
+			batch1000Usd: 0.5,
+		};
+		const raw = this.getSetting('badge_max_settings');
+		if (!raw) return defaults;
+		try {
+			const parsed = JSON.parse(raw);
+			return {
+				freeGamesLimit: Math.max(10, Number(parsed?.freeGamesLimit ?? defaults.freeGamesLimit)),
+				freeDailyRuns: Math.max(1, Number(parsed?.freeDailyRuns ?? defaults.freeDailyRuns)),
+				premiumDailyRuns: Math.max(1, Number(parsed?.premiumDailyRuns ?? defaults.premiumDailyRuns)),
+				batch500Usd: Math.max(0, Number(parsed?.batch500Usd ?? defaults.batch500Usd)),
+				batch1000Usd: Math.max(0, Number(parsed?.batch1000Usd ?? defaults.batch1000Usd)),
+			};
+		} catch {
+			return defaults;
+		}
+	}
+
+	setBadgeMaxSettings(
+		patch: Partial<{
+			freeGamesLimit: number;
+			freeDailyRuns: number;
+			premiumDailyRuns: number;
+			batch500Usd: number;
+			batch1000Usd: number;
+		}>,
+	): ReturnType<KyokaDatabase['getBadgeMaxSettings']> {
+		const current = this.getBadgeMaxSettings();
+		const next = {
+			freeGamesLimit:
+				patch.freeGamesLimit !== undefined && Number.isFinite(patch.freeGamesLimit)
+					? Math.max(10, Math.min(2000, Math.floor(patch.freeGamesLimit)))
+					: current.freeGamesLimit,
+			freeDailyRuns:
+				patch.freeDailyRuns !== undefined && Number.isFinite(patch.freeDailyRuns)
+					? Math.max(1, Math.min(100, Math.floor(patch.freeDailyRuns)))
+					: current.freeDailyRuns,
+			premiumDailyRuns:
+				patch.premiumDailyRuns !== undefined && Number.isFinite(patch.premiumDailyRuns)
+					? Math.max(1, Math.min(200, Math.floor(patch.premiumDailyRuns)))
+					: current.premiumDailyRuns,
+			batch500Usd:
+				patch.batch500Usd !== undefined && Number.isFinite(patch.batch500Usd)
+					? Math.max(0, Number(patch.batch500Usd))
+					: current.batch500Usd,
+			batch1000Usd:
+				patch.batch1000Usd !== undefined && Number.isFinite(patch.batch1000Usd)
+					? Math.max(0, Number(patch.batch1000Usd))
+					: current.batch1000Usd,
+		};
+		this.setSetting('badge_max_settings', JSON.stringify(next));
+		return next;
+	}
+
+	getBadgeDailyUsage(discordUserId: string): { date: string; runs: number; games: number } {
+		const today = new Date().toISOString().slice(0, 10);
+		const raw = this.getSetting(`badge_usage:${discordUserId}`);
+		if (!raw) return { date: today, runs: 0, games: 0 };
+		try {
+			const parsed = JSON.parse(raw);
+			if (parsed?.date !== today) return { date: today, runs: 0, games: 0 };
+			return {
+				date: today,
+				runs: Math.max(0, Number(parsed?.runs ?? 0)),
+				games: Math.max(0, Number(parsed?.games ?? 0)),
+			};
+		} catch {
+			return { date: today, runs: 0, games: 0 };
+		}
+	}
+
+	recordBadgeDailyUsage(
+		discordUserId: string,
+		gamesProcessed: number,
+	): { date: string; runs: number; games: number } {
+		const current = this.getBadgeDailyUsage(discordUserId);
+		const next = {
+			date: current.date,
+			runs: current.runs + 1,
+			games: current.games + Math.max(0, Math.floor(gamesProcessed)),
+		};
+		this.setSetting(`badge_usage:${discordUserId}`, JSON.stringify(next));
+		return next;
+	}
+
+	addActivityLog(entry: {
+		userId: string;
+		username?: string;
+		action: string;
+		status: 'ok' | 'fail';
+		detail: string;
+	}): void {
+		const list = this.getActivityLogs(99);
+		const item = {
+			id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+			userId: entry.userId,
+			username: entry.username,
+			action: entry.action,
+			status: entry.status,
+			detail: entry.detail.slice(0, 180),
+			createdAt: new Date().toISOString(),
+		};
+		this.setSetting('activity_logs', JSON.stringify([item, ...list].slice(0, 100)));
+	}
+
+	getActivityLogs(limit = 20): {
+		id: string;
+		userId: string;
+		username?: string;
+		action: string;
+		status: 'ok' | 'fail';
+		detail: string;
+		createdAt: string;
+	}[] {
+		const raw = this.getSetting('activity_logs');
+		if (!raw) return [];
+		try {
+			const parsed = JSON.parse(raw);
+			return Array.isArray(parsed) ? parsed.slice(0, limit) : [];
+		} catch {
+			return [];
+		}
+	}
+
 	getResellerConfig(guildId: string): ResellerServerConfig | null {
 		if (!guildId) return null;
 		const raw = this.getSetting(`reseller_config:${guildId}`);

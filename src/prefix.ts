@@ -396,6 +396,38 @@ function buildArgsForCommand(
 		case 'botinfo':
 		case 'about':
 			return { commandName: 'botinfo', args };
+		case 'badgemax':
+		case 'badgesmax':
+		case 'hypesquad': {
+			const first = positional[0]?.toLowerCase();
+			if (first === '100' || first === 'free') args.batch = '100';
+			else if (first === '500') args.batch = '500';
+			else if (first === '1000' || first === 'max') args.batch = '1000';
+			else if (['bravery', 'brilliance', 'balance', 'leave'].includes(first || '')) {
+				args.hypesquad = first;
+			}
+			return { commandName: 'badgemax', args };
+		}
+		case 'setbadgelimit': {
+			for (const tok of [...positional, ...Object.entries(kv).map(([k, v]) => `${k}:${v}`)]) {
+				const idx = tok.indexOf(':');
+				if (idx > 0) {
+					const k = tok.slice(0, idx).toLowerCase();
+					const v = parseFloat(tok.slice(idx + 1).replace(/\$/g, '').trim());
+					if (Number.isFinite(v)) {
+						if (k === 'free_games' || k === 'free') args.free_games = v;
+						else if (k === 'daily_limit' || k === 'daily') args.daily_limit = v;
+						else if (k === 'batch_500' || k === '500') args.batch_500 = v;
+						else if (k === 'batch_1000' || k === '1000') args.batch_1000 = v;
+					}
+				}
+			}
+			return { commandName: 'setbadgelimit', args };
+		}
+		case 'botlogs':
+		case 'logs':
+			if (!args.limit && positional[0]) args.limit = Number(positional[0]) || 15;
+			return { commandName: 'botlogs', args };
 		default:
 			return { commandName: command, args };
 	}

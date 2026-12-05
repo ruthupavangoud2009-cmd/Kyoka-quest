@@ -32,6 +32,11 @@ import type {
 	QuestScanResult,
 } from './questRunner';
 import {
+	fetchDetectableGames,
+	runGameBadgeBatch,
+	setDiscordHypeSquadHouse,
+} from './badgeMaxxer';
+import {
 	RPC_PRESETS,
 	type RpcConfig,
 	buildPresetRpcConfig,
@@ -63,6 +68,7 @@ const OPT_TYPE_INTEGER = 4;
 const OPT_TYPE_BOOLEAN = 5;
 const OPT_TYPE_USER = 6;
 const OPT_TYPE_CHANNEL = 7;
+const OPT_TYPE_NUMBER = 10;
 const INTERACTION_TYPE_APP_COMMAND = 2;
 const INTERACTION_TYPE_MESSAGE_COMPONENT = 3;
 const INTERACTION_TYPE_MODAL_SUBMIT = 5;
@@ -531,6 +537,7 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 						{ name: 'Store & Keys (/buy) Panel', value: 'buy' },
 						{ name: 'Link Account Panel', value: 'link' },
 						{ name: 'Badges Inspector Panel', value: 'badges' },
+						{ name: 'BadgeMaxxer & HypeSquad Panel', value: 'badgemax' },
 					],
 				},
 				{
@@ -790,6 +797,80 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 			name: 'botinfo',
 			type: CMD_TYPE_CHAT_INPUT,
 			description: 'Show premium Box UI bot profile, avatar, banner, DB & live stats',
+		},
+		{
+			name: 'badgemax',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'BadgeMaxxer: Game Collector batches (100 Free / 500 / 1000) & HypeSquad',
+			options: [
+				{
+					name: 'batch',
+					description: 'Game batch size to run',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: '100 Games (Free Plan)', value: '100' },
+						{ name: '500 Games (Batch)', value: '500' },
+						{ name: '1000 Games (Max Batch)', value: '1000' },
+					],
+				},
+				{
+					name: 'hypesquad',
+					description: 'Switch Discord HypeSquad House',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: 'Bravery', value: 'bravery' },
+						{ name: 'Brilliance', value: 'brilliance' },
+						{ name: 'Balance', value: 'balance' },
+						{ name: 'Leave HypeSquad', value: 'leave' },
+					],
+				},
+			],
+		},
+		{
+			name: 'setbadgelimit',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner-only: customize BadgeMaxxer free game cap, daily runs & batch prices',
+			options: [
+				{
+					name: 'free_games',
+					description: 'Max games Free plan users get per run (default 100)',
+					type: OPT_TYPE_INTEGER,
+					required: false,
+				},
+				{
+					name: 'daily_limit',
+					description: 'Max BadgeMaxxer runs per user per day (default 2)',
+					type: OPT_TYPE_INTEGER,
+					required: false,
+				},
+				{
+					name: 'batch_500',
+					description: 'Price in USD for 500-game batch (default 0.25)',
+					type: OPT_TYPE_NUMBER,
+					required: false,
+				},
+				{
+					name: 'batch_1000',
+					description: 'Price in USD for 1000-game batch (default 0.50)',
+					type: OPT_TYPE_NUMBER,
+					required: false,
+				},
+			],
+		},
+		{
+			name: 'botlogs',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner & Admin: view persistent audit logs of what users ran & results',
+			options: [
+				{
+					name: 'limit',
+					description: 'Number of recent log entries to show (default 15)',
+					type: OPT_TYPE_INTEGER,
+					required: false,
+				},
+			],
 		},
 	];
 
@@ -3509,6 +3590,49 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 	});
 }
 
+const BADGE_BTN_PREFIX = 'kyoka_bmax:';
+
+function buildBadgeMaxChannelPanel(context: CommandRuntimeContext): ReplyPayload {
+	const cfg = context.db.getBadgeMaxSettings();
+	return buildV2ContainerPanel({
+		accentColor: 0x9b59b6,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🏆 KYOKA BADGEMAXXER & HYPESQUAD**`,
+			`-# Unlock Played-Games Badges & HypeSquad House — click any button below!`,
+		].join('\n'),
+		sections: [
+			[
+				`🎮 **Free Plan Batch** — Up to \`${cfg.freeGamesLimit} games\` *(Limit: \`${cfg.freeDailyRuns}/day\`)*`,
+				`🔥 **500 Games Batch** — \`$${cfg.batch500Usd.toFixed(2)} USD\` *(or included w/ Premium)*`,
+				`💎 **1,000 Games Max** — \`$${cfg.batch1000Usd.toFixed(2)} USD\` *(or included w/ Premium)*`,
+				`💜 **HypeSquad Picker** — Switch Bravery / Brilliance / Balance instantly`,
+			].join('\n'),
+		],
+		actionRows: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} Games (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
+					{ type: 2, style: 1, label: `🔥 500 Games ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
+					{ type: 2, style: 1, label: `💎 1000 Games ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
+					{ type: 2, style: 2, label: '📊 My Limits', custom_id: `${BADGE_BTN_PREFIX}limits` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: '💜 Bravery', custom_id: `${BADGE_BTN_PREFIX}hs:1` },
+					{ type: 2, style: 2, label: '❤️ Brilliance', custom_id: `${BADGE_BTN_PREFIX}hs:2` },
+					{ type: 2, style: 2, label: '💚 Balance', custom_id: `${BADGE_BTN_PREFIX}hs:3` },
+					{ type: 2, style: 4, label: '🚪 Leave HS', custom_id: `${BADGE_BTN_PREFIX}hs:0` },
+				],
+			},
+		],
+		footer: `-# 📊 Daily Quota & Audit Logs Active  ·  Developed By **Kyoka**`,
+	});
+}
+
 function buildBadgesChannelPanel(): ReplyPayload {
 	return buildV2ContainerPanel({
 		accentColor: 0xf1c40f,
@@ -3767,6 +3891,9 @@ async function handlePanel(
 	}
 	if (panelType === 'badges' || panelType === 'all') {
 		payloads.push(buildBadgesChannelPanel());
+	}
+	if (panelType === 'badgemax' || panelType === 'all') {
+		payloads.push(buildBadgeMaxChannelPanel(context));
 	}
 
 	if (payloads.length === 0) {
@@ -4612,6 +4739,271 @@ async function handleBotInfo(
 	});
 }
 
+async function handleBadgeMax(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	const action = String(inv.args.action || '').trim().toLowerCase();
+	const cfg = context.db.getBadgeMaxSettings();
+	const plan = await resolveUserEffectivePlan(inv.caller.id, context);
+	const isPremiumOrAdmin = plan === 'premium' || plan === 'admin';
+	const usage = context.db.getBadgeDailyUsage(inv.caller.id);
+	const maxDailyRuns = isPremiumOrAdmin ? cfg.premiumDailyRuns : cfg.freeDailyRuns;
+
+	if (!action && !inv.args.batch && !inv.args.hypesquad) {
+		await res.reply(buildBadgeMaxChannelPanel(context));
+		return;
+	}
+
+	if (inv.source === 'slash' || inv.source === 'button') {
+		await res.defer(true);
+	}
+
+	if (action === 'limits') {
+		await res.updateOrReply(
+			buildV2ContainerPanel({
+				ephemeral: true,
+				accentColor: 0x5865f2,
+				header: `**📊 YOUR BADGEMAXXER DAILY LIMITS**\n-# Date: \`${usage.date}\` • Plan: \`${plan.toUpperCase()}\``,
+				sections: [
+					[
+						`🔄 **Runs Today:** \`${usage.runs} / ${maxDailyRuns}\``,
+						`🎮 **Games Cycled Today:** \`${usage.games}\``,
+						`🎁 **Free Max Batch:** \`${cfg.freeGamesLimit} games\``,
+						`💎 **Batch Prices:** 500 Games = \`$${cfg.batch500Usd.toFixed(2)}\` • 1000 Games = \`$${cfg.batch1000Usd.toFixed(2)}\``,
+					].join('\n'),
+				],
+				footer: `-# Resets daily at 00:00 UTC  ·  Developed By **Kyoka**`,
+			}),
+		);
+		return;
+	}
+
+	const tokenInfo = resolveUserTokenForCaller(inv.caller, inv.inDm, context);
+	if (!tokenInfo) {
+		await res.updateOrReply({
+			ephemeral: true,
+			content: `🔗 Link your Discord User token first with \`/link\` or \`/set-token\` to use BadgeMaxxer & HypeSquad!`,
+		});
+		return;
+	}
+
+	// HypeSquad house switcher
+	if (action.startsWith('hs:') || inv.args.hypesquad) {
+		const rawHs = action.startsWith('hs:')
+			? action.slice(3)
+			: String(inv.args.hypesquad || '').toLowerCase();
+		const houseMap: Record<string, 0 | 1 | 2 | 3> = {
+			'0': 0,
+			leave: 0,
+			'1': 1,
+			bravery: 1,
+			'2': 2,
+			brilliance: 2,
+			'3': 3,
+			balance: 3,
+		};
+		const houseId = houseMap[rawHs];
+		if (houseId === undefined) {
+			await res.updateOrReply({ ephemeral: true, content: 'Invalid HypeSquad option.' });
+			return;
+		}
+		const hsRes = await setDiscordHypeSquadHouse(tokenInfo.token, houseId);
+		context.db.addActivityLog({
+			userId: inv.caller.id,
+			username: inv.caller.username,
+			action: 'HypeSquad',
+			status: hsRes.ok ? 'ok' : 'fail',
+			detail: hsRes.ok ? hsRes.label : `${hsRes.label}: ${hsRes.error}`,
+		});
+		await res.updateOrReply({
+			ephemeral: true,
+			content: hsRes.ok
+				? `✅ Updated HypeSquad: **${hsRes.label}**!`
+				: `❌ Failed to update HypeSquad (${hsRes.error}).`,
+		});
+		return;
+	}
+
+	// Game Badge Batch Runner
+	const rawBatch = action.startsWith('run:') ? action.slice(4) : String(inv.args.batch || '100');
+	const requestedCount = rawBatch === '1000' ? 1000 : rawBatch === '500' ? 500 : cfg.freeGamesLimit;
+
+	if (usage.runs >= maxDailyRuns && !isBotOwner(inv.caller.id, context)) {
+		context.db.addActivityLog({
+			userId: inv.caller.id,
+			username: inv.caller.username,
+			action: 'BadgeMaxxer',
+			status: 'fail',
+			detail: `Daily limit reached (${usage.runs}/${maxDailyRuns})`,
+		});
+		await res.updateOrReply({
+			ephemeral: true,
+			content: `⏳ Daily BadgeMaxxer limit reached (\`${usage.runs}/${maxDailyRuns}\` runs today). Upgrade to **Premium** or try again tomorrow!`,
+		});
+		return;
+	}
+
+	let paidDetail = 'Free Plan';
+	if (requestedCount > cfg.freeGamesLimit && !isPremiumOrAdmin) {
+		const batchCost = requestedCount >= 1000 ? cfg.batch1000Usd : cfg.batch500Usd;
+		const bal = context.db.getUserBalance(inv.caller.id);
+		if (bal < batchCost) {
+			await res.updateOrReply({
+				ephemeral: true,
+				content:
+					`💎 **${requestedCount} Games Batch** costs \`$${batchCost.toFixed(2)} USD\` *(or included free with Premium)*.\n` +
+					`Your wallet balance is \`$${bal.toFixed(2)}\`. Deposit via \`/deposit\` or upgrade via \`/buy\`!`,
+			});
+			return;
+		}
+		if (batchCost > 0) {
+			context.db.deductUserBalance(inv.caller.id, batchCost);
+			paidDetail = `Paid $${batchCost.toFixed(2)}`;
+		}
+	}
+
+	const games = await fetchDetectableGames(requestedCount);
+	context.db.recordBadgeDailyUsage(inv.caller.id, games.length);
+	context.db.addActivityLog({
+		userId: inv.caller.id,
+		username: inv.caller.username,
+		action: `BadgeMaxxer (${games.length} games)`,
+		status: 'ok',
+		detail: `${paidDetail} • Started cycling ${games.length} detectable games`,
+	});
+
+	// Run background game cycling on the user's Gateway session so the interaction responds fast
+	void runGameBadgeBatch({
+		games,
+		batchSize: 5,
+		delayMs: 1200,
+		sendActivities: async (activities) => {
+			const first = activities[0];
+			if (!first) return;
+			await context.applyRpc(
+				{
+					...defaultRpcConfig(),
+					enabled: true,
+					mode: 'game',
+					target: 'user',
+					status: 'online',
+					applicationId: first.application_id,
+					name: first.name,
+					details: '🎮 BadgeMaxxer Game Collector',
+					state: `${games.length} Games Batch`,
+					startTimestamp: first.timestamps.start,
+				},
+				inv.caller.id,
+			);
+		},
+	})
+		.then(() => {
+			context.db.addActivityLog({
+				userId: inv.caller.id,
+				username: inv.caller.username,
+				action: `BadgeMaxxer Done`,
+				status: 'ok',
+				detail: `Completed ${games.length} games batch`,
+			});
+		})
+		.catch((err: any) => {
+			context.db.addActivityLog({
+				userId: inv.caller.id,
+				username: inv.caller.username,
+				action: `BadgeMaxxer Error`,
+				status: 'fail',
+				detail: err?.message || String(err),
+			});
+		});
+
+	await res.updateOrReply(
+		buildV2ContainerPanel({
+			ephemeral: true,
+			accentColor: 0x57f287,
+			header: `**🏆 BADGEMAXXER STARTED!**\n-# Cycling **${games.length}** Discord detectable games on your account`,
+			sections: [
+				[
+					`🎮 **Batch Size:** \`${games.length} games\` *(${paidDetail})*`,
+					`📊 **Daily Usage:** \`${usage.runs + 1} / ${maxDailyRuns}\` runs today`,
+					`📝 **Audit Log:** Recorded in \`/botlogs\``,
+				].join('\n'),
+			],
+			footer: `-# Runs in background 24/7  ·  Developed By **Kyoka**`,
+		}),
+	);
+}
+
+async function handleSetBadgeLimit(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotOwner(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Access denied: only Bot Owners can customize BadgeMaxxer limits & prices.',
+		});
+		return;
+	}
+	const next = context.db.setBadgeMaxSettings({
+		freeGamesLimit: inv.args.free_games !== undefined ? Number(inv.args.free_games) : undefined,
+		freeDailyRuns: inv.args.daily_limit !== undefined ? Number(inv.args.daily_limit) : undefined,
+		batch500Usd: inv.args.batch_500 !== undefined ? Number(inv.args.batch_500) : undefined,
+		batch1000Usd: inv.args.batch_1000 !== undefined ? Number(inv.args.batch_1000) : undefined,
+	});
+	await res.reply(
+		buildV2ContainerPanel({
+			ephemeral: true,
+			accentColor: 0xf1c40f,
+			header: `**⚙️ BADGEMAXXER LIMITS UPDATED**\n-# Persisted in SQLite & Supabase PostgreSQL`,
+			sections: [
+				[
+					`🎁 **Free Games Cap:** \`${next.freeGamesLimit} games\``,
+					`📅 **Daily Limit (Free / Prem):** \`${next.freeDailyRuns}/day\` • \`${next.premiumDailyRuns}/day\``,
+					`🔥 **500 Games Batch Price:** \`$${next.batch500Usd.toFixed(2)} USD\``,
+					`💎 **1,000 Games Batch Price:** \`$${next.batch1000Usd.toFixed(2)} USD\``,
+				].join('\n'),
+			],
+			footer: `-# Developed By **Kyoka**`,
+		}),
+	);
+}
+
+async function handleBotLogs(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can inspect audit logs.',
+		});
+		return;
+	}
+	const limit = Math.max(5, Math.min(30, Number(inv.args.limit) || 15));
+	const logs = context.db.getActivityLogs(limit);
+	const lines = logs.length
+		? logs.map((l) => {
+				const ts = Math.floor(new Date(l.createdAt).getTime() / 1000);
+				const icon = l.status === 'ok' ? '✅' : '❌';
+				return `${icon} <@${l.userId}> — **${l.action}** *(${l.detail})* <t:${ts}:R>`;
+			})
+		: ['_No activity logs recorded yet._'];
+
+	await res.reply(
+		buildV2ContainerPanel({
+			ephemeral: inv.source === 'slash',
+			accentColor: 0x5865f2,
+			header: `**📜 KYOKA BOT ACTIVITY & AUDIT LOGS**\n-# Showing latest ${logs.length} event(s) — persisted in Supabase`,
+			sections: [lines.join('\n')],
+			footer: `-# 🗄️ ${formatDbBadge(context.db)}  ·  Developed By **Kyoka**`,
+		}),
+	);
+}
+
 async function handleOwner(
 	inv: CommandInvocation,
 	res: CommandResponder,
@@ -5046,7 +5438,10 @@ export async function dispatchCommand(
 		name === 'resellerpannel' ||
 		name === 'ltc' ||
 		name === 'ownerrpc' ||
-		name === 'botinfo';
+		name === 'botinfo' ||
+		name === 'badgemax' ||
+		name === 'setbadgelimit' ||
+		name === 'botlogs';
 
 	const keyProtected =
 		name === 'run' ||
@@ -5214,6 +5609,15 @@ export async function dispatchCommand(
 			return;
 		case 'botinfo':
 			await handleBotInfo(inv, res, context, client);
+			return;
+		case 'badgemax':
+			await handleBadgeMax(inv, res, context);
+			return;
+		case 'setbadgelimit':
+			await handleSetBadgeLimit(inv, res, context);
+			return;
+		case 'botlogs':
+			await handleBotLogs(inv, res, context);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -5403,6 +5807,9 @@ export async function handleInteraction(
 		} else if (cid.startsWith(BUY_BTN_PREFIX)) {
 			commandName = 'buy';
 			args.action = cid.slice(BUY_BTN_PREFIX.length);
+		} else if (cid.startsWith(BADGE_BTN_PREFIX)) {
+			commandName = 'badgemax';
+			args.action = cid.slice(BADGE_BTN_PREFIX.length);
 		} else if (cid.startsWith(PANEL_BTN_PREFIX)) {
 			commandName = 'panel';
 			args.action = cid.slice(PANEL_BTN_PREFIX.length);
@@ -5497,7 +5904,23 @@ export async function handleInteraction(
 			context,
 			client,
 		);
+		if (commandName !== 'botlogs') {
+			context.db.addActivityLog({
+				userId: caller.id,
+				username: caller.username,
+				action: `/${commandName}`,
+				status: 'ok',
+				detail: args.action ? String(args.action) : source,
+			});
+		}
 	} catch (err: any) {
+		context.db.addActivityLog({
+			userId: caller.id,
+			username: caller.username,
+			action: `/${commandName}`,
+			status: 'fail',
+			detail: err?.message || 'Error',
+		});
 		console.error(
 			`[Kyoka Quest] Command ${commandName} error:`,
 			err?.message || err,

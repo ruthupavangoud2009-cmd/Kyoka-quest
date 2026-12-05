@@ -418,6 +418,35 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 		details:
 			'Displays the bot Avatar, Banner, Supabase PostgreSQL status, active Quest/VC/RPC workers, and bot invite link.',
 	},
+	{
+		name: 'badgemax',
+		category: 'RPC & 24/7 VC',
+		usage: '/badgemax [batch] [hypesquad]',
+		prefixUsage: '{prefix}badgemax [100|500|1000|bravery|brilliance|balance]',
+		summary: 'BadgeMaxxer: Game Collector batches (100 Free / 500 / 1000) & HypeSquad',
+		details:
+			'Cycles Discord detectable games to unlock Game Collector badges (100 games Free, 500/1000 batches) or switches HypeSquad House.',
+	},
+	{
+		name: 'setbadgelimit',
+		category: 'Owner Only',
+		usage: '/setbadgelimit [free_games] [daily_limit] [batch_500] [batch_1000]',
+		prefixUsage: '{prefix}setbadgelimit free_games:100 daily_limit:3 batch_500:0.25 batch_1000:0.50',
+		summary: 'Owner-only: customize BadgeMaxxer daily limits, free game cap & batch prices',
+		details:
+			'Lets the owner change how many games Free users get (default 100), daily run limits, and USD prices for 500/1000-game batches anytime.',
+		ownerOnly: true,
+	},
+	{
+		name: 'botlogs',
+		category: 'Owner Only',
+		usage: '/botlogs [limit]',
+		prefixUsage: '{prefix}botlogs [limit]',
+		summary: 'Owner & Admin: view persistent audit logs of what users ran & results',
+		details:
+			'Shows who used BadgeMaxxer, HypeSquad, Quests, VC, RPC, Keys, or Payments, whether it worked or failed, and when.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {
@@ -629,6 +658,7 @@ export function buildModuleHelpEmbed(params: {
 				`⚡ **RPC & 24/7 Voice**`,
 				`\`/rpc\`  \`${p}rpc\` — Set GTA6, Minecraft, Spotify, Twitch RPC`,
 				`\`/vc\`  \`${p}vc\` — Stay in Voice Channel 24/7 + Live Stream`,
+				`\`/badgemax\`  \`${p}badgemax\` — BadgeMaxxer (100 Free / 500 / 1000) & HypeSquad`,
 				`\`/myacconline\`  \`${p}myacconline 7days\` — Keep green online dot 24/7`,
 				`\`/ownerrpc\`  \`${p}ownerrpc\` — Flagship Kyoka Quester RPC *(owner)*`,
 				``,
@@ -641,6 +671,7 @@ export function buildModuleHelpEmbed(params: {
 				`\`/ping\`  \`${p}ping\` — Check bot latency & health`,
 				`\`/botinfo\`  \`${p}botinfo\` — Bot profile, avatar, banner & DB status`,
 				`\`/hca\`  \`${p}hca\` — Full list of all ${COMMAND_DOCS.length} commands`,
+				`\`/botlogs\`  \`${p}botlogs\` — Audit logs of user activity *(owner)*`,
 				`\`/panel\`  \`${p}panel all #chan\` — Deploy interactive Glass Box panels *(admin)*`,
 				``,
 				`-# 🌐 Active Quests: **${activeRunning}**  ·  Prefix: \`${p}\`  ·  [Add Bot](${inviteUrl})`,

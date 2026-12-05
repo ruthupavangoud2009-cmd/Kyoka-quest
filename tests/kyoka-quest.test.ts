@@ -142,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (41)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (44)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 41);
-		assert.equal(commandsJson.commands.length, 41);
+		assert.equal(commandsJson.total, 44);
+		assert.equal(commandsJson.commands.length, 44);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -399,7 +399,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 41);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 44);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -489,13 +489,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 41);
+		assert.equal(syncedGlobal.length, 44);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 41);
+		assert.equal(syncedGuild.length, 44);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -867,7 +867,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 6);
+		assert.equal(messagesCreated.slice(beforeAllPanels).filter((m) => m.channelId === '888888888888888888').length, 7);
 
 		const beforeHub = messagesCreated.length;
 		await handlePrefixMessage(
@@ -979,7 +979,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (41 Commands)'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (44 Commands)'));
 
 		await handlePrefixMessage(
 			mockClient,
@@ -1081,6 +1081,49 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			'app-123',
 		);
 		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('System Profile'));
+
+		// BadgeMaxxer: *setbadgelimit, *badgemax panel, run:100 daily quota, and *botlogs
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-setblim', channel_id: 'ch1', guild_id: 'g1', content: '!setbadgelimit free_games:100 daily_limit:3 batch_500:0.25 batch_1000:0.50', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getBadgeMaxSettings().freeGamesLimit, 100);
+		assert.equal(db.getBadgeMaxSettings().freeDailyRuns, 3);
+		assert.equal(db.getBadgeMaxSettings().batch500Usd, 0.25);
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-bmax-panel', channel_id: 'ch1', guild_id: 'g1', content: '!badgemax', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.equal(messagesCreated.at(-1).payload.components?.[0]?.type, 17);
+
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'ix-bmax-100',
+				token: 'tok-bmax-100',
+				application_id: 'app-123',
+				user: { id: 'u-caller', username: 'Caller' },
+				message: { flags: 32768 },
+				data: { component_type: 2, custom_id: 'kyoka_bmax:run:100' },
+			},
+			context,
+		);
+		assert.equal(db.getBadgeDailyUsage('u-caller').runs, 1);
+		assert.ok(db.getActivityLogs(10).length >= 1);
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-botlogs', channel_id: 'ch1', guild_id: 'g1', content: '!botlogs', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(JSON.stringify(messagesCreated.at(-1).payload.components).includes('AUDIT LOGS'));
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },
