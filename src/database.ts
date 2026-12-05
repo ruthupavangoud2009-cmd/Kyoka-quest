@@ -1,4 +1,5 @@
 import * as crypto from 'node:crypto';
+import * as dns from 'node:dns';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -363,14 +364,36 @@ export class KyokaDatabase {
 	}
 
 	private async initPostgresIfConfigured(): Promise<void> {
-		const pgUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+		const rawCandidates = [
+			process.env.DATABASE_URL,
+			process.env.POSTGRES_URL,
+			process.env.POSTGRESQL_URL,
+			process.env.SUPABASE_DATABASE_URL,
+			process.env.SUPABASE_DB_URL,
+			process.env.SUPABASE_URL,
+		]
+			.map((v) => (v || '').trim())
+			.filter(Boolean);
+		const pgUrl =
+			rawCandidates.find((v) => /^postgres(?:ql)?:\/\//i.test(v)) || rawCandidates[0] || '';
 		if (!pgUrl) {
 			console.warn(
 				'[Kyoka DB] DATABASE_URL not set — using local storage only. Set DATABASE_URL in Render Environment for permanent Supabase persistence!',
 			);
 			return;
 		}
+		if (!/^postgres(?:ql)?:\/\//i.test(pgUrl)) {
+			this.pgError =
+				'DATABASE_URL must be a postgresql:// connection string (Supabase -> Connect -> Session Pooler).';
+			console.warn(`[Kyoka DB] ${this.pgError}`);
+			return;
+		}
 		try {
+			try {
+				dns.setDefaultResultOrder('ipv4first');
+			} catch {
+				// Ignore on older runtimes
+			}
 			const pgMod: any = await import('pg');
 			const PoolCtor = pgMod.Pool || pgMod.default?.Pool;
 			if (!PoolCtor) {
@@ -709,7 +732,11 @@ export class KyokaDatabase {
 				`[Kyoka DB] PostgreSQL connected (${userRes.rows?.length ?? 0} linked user(s), ${stateRes.rows?.length ?? 0} state key(s))`,
 			);
 		} catch (err: any) {
-			this.pgError = err?.message || String(err);
+			const rawErr = err?.message || String(err);
+			this.pgError =
+				rawErr.includes('ENETUNREACH') || err?.code === 'ENETUNREACH'
+					? 'IPv6 unreachable on Render — in Supabase click Connect -> Session Pooler (IPv4) URL'
+					: rawErr;
 			console.warn(
 				`[Kyoka DB] PostgreSQL unavailable (${this.pgError}); using local ${this.engine}.`,
 			);
