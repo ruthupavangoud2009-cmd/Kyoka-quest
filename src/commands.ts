@@ -85,6 +85,7 @@ const MODAL_ID_ADD_SERVER = 'kyoka_modal:addserver';
 const MODAL_ID_SET_LTC = 'kyoka_modal:setltc';
 const MODAL_ID_SET_FREE_TAG = 'kyoka_modal:setfreetag';
 const MODAL_ID_SET_BADGE_LIMIT = 'kyoka_modal:setbadgelimit';
+const MODAL_ID_BADGE_GAMES = 'kyoka_modal:badge_games';
 const PANEL_BTN_PREFIX = 'kyoka_panel:';
 
 const OWNER_ACTIONS = [
@@ -818,6 +819,12 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 						{ name: '500 Games (Batch)', value: '500' },
 						{ name: '1000 Games (Max Batch)', value: '1000' },
 					],
+				},
+				{
+					name: 'games',
+					description: 'Custom number of games to run (1 - 1500)',
+					type: OPT_TYPE_INTEGER,
+					required: false,
 				},
 				{
 					name: 'hypesquad',
@@ -3716,6 +3723,7 @@ function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload 
 					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} Games (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
 					{ type: 2, style: 1, label: `🔥 500 Games ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
 					{ type: 2, style: 1, label: `💎 1000 Games ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
+					{ type: 2, style: 2, label: '🔢 Custom Games', custom_id: `${BADGE_BTN_PREFIX}open_custom` },
 				],
 			},
 			{
@@ -4989,12 +4997,35 @@ async function handleBadgeMax(
 	const usage = context.db.getBadgeDailyUsage(inv.caller.id);
 	const maxDailyRuns = isPremiumOrAdmin ? cfg.premiumDailyRuns : cfg.freeDailyRuns;
 
-	if (!action && !inv.args.batch && !inv.args.hypesquad) {
+	if (!action && !inv.args.batch && !inv.args.games && !inv.args.hypesquad) {
 		await res.reply(buildBadgeMaxChannelPanel(context));
 		return;
 	}
 
-	if (inv.source === 'slash' || inv.source === 'button') {
+	if (action === 'open_custom' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_BADGE_GAMES,
+			title: 'Select Custom Number of Games',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'games',
+							label: `Number of Games (Free cap: ${cfg.freeGamesLimit}/day, Max: 1500)`,
+							style: 1,
+							required: true,
+							placeholder: 'e.g. 100, 250, 500, 1000',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
 		await res.defer(true);
 	}
 
@@ -5065,8 +5096,36 @@ async function handleBadgeMax(
 	}
 
 	// Game Badge Batch Runner
+	const customGames = Number(inv.args.games || 0);
 	const rawBatch = action.startsWith('run:') ? action.slice(4) : String(inv.args.batch || '100');
-	const requestedCount = rawBatch === '1000' ? 1000 : rawBatch === '500' ? 500 : cfg.freeGamesLimit;
+	const requestedCount =
+		Number.isFinite(customGames) && customGames > 0
+			? Math.max(1, Math.min(1500, Math.floor(customGames)))
+			: rawBatch === '1000'
+				? 1000
+				: rawBatch === '500'
+					? 500
+					: cfg.freeGamesLimit;
+
+	if (!isPremiumOrAdmin && !isBotOwner(inv.caller.id, context)) {
+		if (requestedCount <= cfg.freeGamesLimit && usage.games + requestedCount > cfg.freeGamesLimit) {
+			const remainingFree = Math.max(0, cfg.freeGamesLimit - usage.games);
+			context.db.addActivityLog({
+				userId: inv.caller.id,
+				username: inv.caller.username,
+				action: 'BadgeMaxxer',
+				status: 'fail',
+				detail: `Free daily cap reached (${usage.games}/${cfg.freeGamesLimit} games)`,
+			});
+			await res.updateOrReply({
+				ephemeral: true,
+				content:
+					`⏳ Free plan users get **${cfg.freeGamesLimit} games per day** (\`${usage.games}/${cfg.freeGamesLimit}\` used today, \`${remainingFree}\` left).\n` +
+					`Upgrade to **Premium** via \`/buy\` or choose a **500 / 1000 Games** batch!`,
+			});
+			return;
+		}
+	}
 
 	if (usage.runs >= maxDailyRuns && !isBotOwner(inv.caller.id, context)) {
 		context.db.addActivityLog({
@@ -5103,7 +5162,7 @@ async function handleBadgeMax(
 	}
 
 	const games = await fetchDetectableGames(requestedCount);
-	context.db.recordBadgeDailyUsage(inv.caller.id, games.length);
+	context.db.recordBadgeDailyUsage(inv.caller.id, requestedCount);
 	context.db.addActivityLog({
 		userId: inv.caller.id,
 		username: inv.caller.username,
@@ -6122,6 +6181,9 @@ export async function handleInteraction(
 			if (fields.daily_limit) args.daily_limit = Number(fields.daily_limit);
 			if (fields.batch_500) args.batch_500 = Number(fields.batch_500);
 			if (fields.batch_1000) args.batch_1000 = Number(fields.batch_1000);
+		} else if (modalCid === MODAL_ID_BADGE_GAMES) {
+			commandName = 'badgemax';
+			args.games = Math.max(1, Math.min(1500, parseInt(fields.games || '100', 10) || 100));
 		} else {
 			return;
 		}

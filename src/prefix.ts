@@ -335,7 +335,6 @@ function buildArgsForCommand(
 			if (!args.status && positional[1]) args.status = positional[1];
 			return { commandName: 'myacconline', args };
 		case 'badges':
-		case 'badge':
 			if (!args.user && positional[0]) args.user = positional[0];
 			return { commandName: 'badges', args };
 		case 'setfreerequirment':
@@ -405,6 +404,7 @@ function buildArgsForCommand(
 			if (first === '100' || first === 'free') args.batch = '100';
 			else if (first === '500') args.batch = '500';
 			else if (first === '1000' || first === 'max') args.batch = '1000';
+			else if (first && /^\d+$/.test(first)) args.games = Math.max(1, Math.min(1500, parseInt(first, 10)));
 			else if (['bravery', 'brilliance', 'balance', 'leave'].includes(first || '')) {
 				args.hypesquad = first;
 			}

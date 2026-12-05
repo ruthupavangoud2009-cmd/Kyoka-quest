@@ -1142,6 +1142,23 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		assert.equal(db.getBadgeDailyUsage('u-caller').runs, 1);
 		assert.ok(db.getActivityLogs(10).length >= 1);
 
+		// Free user 100 games/day limit enforcement + custom game count
+		db.saveUserToken('u-free-bmax', 'free-bmax-tok', 'FreeBmax', true);
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-bmax-free1', channel_id: 'ch1', guild_id: 'g1', content: '!badge 100', author: { id: 'u-free-bmax', username: 'FreeBmax' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.getBadgeDailyUsage('u-free-bmax').games, 100);
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-bmax-free2', channel_id: 'ch1', guild_id: 'g1', content: '!badge 50', author: { id: 'u-free-bmax', username: 'FreeBmax' } },
+			context,
+			'app-123',
+		);
+		assert.ok(String(messagesCreated.at(-1).payload.content || '').includes('100 games per day'));
+
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm-botlogs', channel_id: 'ch1', guild_id: 'g1', content: '!botlogs', author: { id: 'owner-1', username: 'Owner' } },
