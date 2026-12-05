@@ -1167,6 +1167,21 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		);
 		assert.equal(db.getLogChannelId(), '555666777888999000');
 
+		await handleInteraction(
+			mockClient,
+			{
+				type: 3,
+				id: 'ix-bmax-streamer',
+				token: 'tok-bmax-streamer',
+				application_id: 'app-123',
+				user: { id: 'u-caller', username: 'Caller' },
+				message: { flags: 32768 },
+				data: { component_type: 2, custom_id: 'kyoka_bmax:streamer' },
+			},
+			context,
+		);
+		assert.equal(db.getUserRpcConfig('u-caller')?.mode, 'twitch');
+
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm-botlogs', channel_id: 'ch1', guild_id: 'g1', content: '!botlogs', author: { id: 'owner-1', username: 'Owner' } },

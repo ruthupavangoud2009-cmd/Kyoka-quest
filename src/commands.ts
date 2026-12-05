@@ -3711,14 +3711,14 @@ function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload 
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
 		header: [
 			`**🏅 KYOKA BADGES, BADGEMAXXER & HYPESQUAD**`,
-			`-# Inspect Discord Badges, Unlock Played-Games Badges & Switch HypeSquad!`,
+			`-# Pick any exact badge or game batch below — each badge has its own button!`,
 		].join('\n'),
 		sections: [
 			[
-				`🏅 **Badge Inspector** — Staff, Partner, HypeSquad, Bug Hunter, Early Supporter, Dev`,
-				`🎮 **Free Game Batch** — \`${cfg.freeGamesLimit} games\` *(Limit: \`${cfg.freeDailyRuns}/day\`)*`,
-				`🔥 **500 Games Batch** — \`$${cfg.batch500Usd.toFixed(2)} USD\`  ·  💎 **1,000 Games** — \`$${cfg.batch1000Usd.toFixed(2)} USD\` *(or Premium)*`,
-				`💜 **HypeSquad Picker** — Bravery / Brilliance / Balance / Leave`,
+				`🏅 **Badge Inspector** — Check all Discord profile flags & Kyoka Plan`,
+				`🎮 **Game Collector Batches** — \`${cfg.freeGamesLimit} Free/day\`, \`250\`, \`500\` (\`$${cfg.batch500Usd.toFixed(2)}\`), \`1000\` (\`$${cfg.batch1000Usd.toFixed(2)}\`), \`1500 Max\`, or Custom`,
+				`💜 **HypeSquad Houses** — Bravery, Brilliance, Balance, or Leave`,
+				`📺 **Special Badges** — Streamer Mode, Dedicated Game Time, & Active Developer`,
 			].join('\n'),
 		],
 		actionRows: [
@@ -3728,15 +3728,17 @@ function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload 
 					{ type: 2, style: 1, label: '🏅 My Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
 					{ type: 2, style: 2, label: '👤 Check User', custom_id: `${PANEL_BTN_PREFIX}open_badges` },
 					{ type: 2, style: 2, label: '📊 Daily Limits', custom_id: `${BADGE_BTN_PREFIX}limits` },
+					{ type: 2, style: 2, label: '🔢 Custom Games', custom_id: `${BADGE_BTN_PREFIX}open_custom` },
 				],
 			},
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} Games (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
-					{ type: 2, style: 1, label: `🔥 500 Games ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
-					{ type: 2, style: 1, label: `💎 1000 Games ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
-					{ type: 2, style: 2, label: '🔢 Custom Games', custom_id: `${BADGE_BTN_PREFIX}open_custom` },
+					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
+					{ type: 2, style: 1, label: '🎯 250 Games', custom_id: `${BADGE_BTN_PREFIX}run:250` },
+					{ type: 2, style: 1, label: `🔥 500 ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
+					{ type: 2, style: 1, label: `💎 1000 ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
+					{ type: 2, style: 1, label: '👑 1500 Max', custom_id: `${BADGE_BTN_PREFIX}run:1500` },
 				],
 			},
 			{
@@ -3748,8 +3750,16 @@ function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload 
 					{ type: 2, style: 4, label: '🚪 Leave HS', custom_id: `${BADGE_BTN_PREFIX}hs:0` },
 				],
 			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: '📺 Streamer Badge', custom_id: `${BADGE_BTN_PREFIX}streamer` },
+					{ type: 2, style: 1, label: '🕹️ Game Time Badge', custom_id: `${BADGE_BTN_PREFIX}gametime` },
+					{ type: 2, style: 2, label: '⚡ Active Dev Badge', custom_id: `${BADGE_BTN_PREFIX}activedev` },
+				],
+			},
 		],
-		footer: `-# 🏆 All-in-One Badge Suite  ·  Developed By **Kyoka**`,
+		footer: `-# 🏆 Every Badge Has Its Own Button  ·  Developed By **Kyoka**`,
 	});
 }
 
@@ -5109,17 +5119,61 @@ async function handleBadgeMax(
 		return;
 	}
 
+	if (action === 'activedev') {
+		await res.updateOrReply({
+			ephemeral: true,
+			content:
+				`⚡ **Active Developer Badge Guide:**\n` +
+				`1. Create any Discord Bot App in the [Discord Developer Portal](https://discord.com/developers/applications)\n` +
+				`2. Run any global slash command (like \`/ping\`) in your server\n` +
+				`3. Claim your **Active Developer Badge** at \`https://discord.com/developers/active-developer\` after ~24 hours!`,
+		});
+		return;
+	}
+
+	if (action === 'streamer' || action === 'gametime') {
+		const isStreamer = action === 'streamer';
+		const rpcCfg: RpcConfig = {
+			...defaultRpcConfig(),
+			enabled: true,
+			mode: isStreamer ? 'twitch' : 'game',
+			target: 'user',
+			status: 'online',
+			name: isStreamer ? 'Twitch' : 'League of Legends',
+			details: isStreamer ? '📺 Streaming Live — Badge Builder' : '🕹️ Dedicated Game Time',
+			state: isStreamer ? 'Streamer Tier Grinding' : 'Hours Played Collector',
+			url: isStreamer ? 'https://www.twitch.tv/discord' : undefined,
+			applicationId: isStreamer ? undefined : '356875570916753438',
+			startTimestamp: Date.now(),
+		};
+		context.db.setUserRpcConfig(inv.caller.id, rpcCfg);
+		await context.applyRpc(rpcCfg, inv.caller.id);
+		context.db.addActivityLog({
+			userId: inv.caller.id,
+			username: inv.caller.username,
+			action: isStreamer ? 'Streamer Badge RPC' : 'Game Time Badge RPC',
+			status: 'ok',
+			detail: 'Activated live on profile',
+		});
+		await res.updateOrReply({
+			ephemeral: true,
+			content: isStreamer
+				? `📺 **Streamer Badge Mode Activated!** Live Twitch streaming presence is now running on your profile.`
+				: `🕹️ **Dedicated Game Time Mode Activated!** Long-session Game Time presence is now running on your profile.`,
+		});
+		return;
+	}
+
 	// Game Badge Batch Runner
 	const customGames = Number(inv.args.games || 0);
 	const rawBatch = action.startsWith('run:') ? action.slice(4) : String(inv.args.batch || '100');
+	const parsedBatch = parseInt(rawBatch, 10);
 	const requestedCount =
 		Number.isFinite(customGames) && customGames > 0
 			? Math.max(1, Math.min(1500, Math.floor(customGames)))
-			: rawBatch === '1000'
-				? 1000
-				: rawBatch === '500'
-					? 500
-					: cfg.freeGamesLimit;
+			: Number.isFinite(parsedBatch) && parsedBatch > 0
+				? Math.max(1, Math.min(1500, parsedBatch))
+				: cfg.freeGamesLimit;
 
 	if (!isPremiumOrAdmin && !isBotOwner(inv.caller.id, context)) {
 		if (requestedCount <= cfg.freeGamesLimit && usage.games + requestedCount > cfg.freeGamesLimit) {
