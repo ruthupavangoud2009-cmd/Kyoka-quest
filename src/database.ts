@@ -845,23 +845,50 @@ export class KyokaDatabase {
 				['license_keys'],
 				['user_subscriptions'],
 			];
-			const missingTables: string[] = [];
-			const results = await Promise.allSettled(
-				tableSpecs.map(async ([name, extraQuery]) => {
-					const q = extraQuery ? `${name}?select=*&${extraQuery}` : `${name}?select=*`;
-					const r = await this.supabaseRestFetch(q, { method: 'GET' });
-					if (!r.ok) {
-						const txt = await r.text().catch(() => '');
-						if (r.status === 404 || txt.includes('PGRST205') || txt.includes('does not exist')) {
-							missingTables.push(name);
-							throw new Error(`missing:${name}`);
+			const probeTables = async () => {
+				missingTables.length = 0;
+				return Promise.allSettled(
+					tableSpecs.map(async ([name, extraQuery]) => {
+						const q = extraQuery ? `${name}?select=*&${extraQuery}` : `${name}?select=*`;
+						const r = await this.supabaseRestFetch(q, { method: 'GET' });
+						if (!r.ok) {
+							const txt = await r.text().catch(() => '');
+							if (r.status === 404 || txt.includes('PGRST205') || txt.includes('does not exist')) {
+								missingTables.push(name);
+								throw new Error(`missing:${name}`);
+							}
+							throw new Error(`Supabase REST ${name} HTTP ${r.status}: ${txt.slice(0, 120)}`);
 						}
-						throw new Error(`Supabase REST ${name} HTTP ${r.status}: ${txt.slice(0, 120)}`);
+						const json = await r.json();
+						return Array.isArray(json) ? json : [];
+					}),
+				);
+			};
+
+			const missingTables: string[] = [];
+			let results = await probeTables();
+			if (missingTables.length > 0) {
+				const mgmtToken = (process.env.SUPABASE_ACCESS_TOKEN || '').trim();
+				const projRef = /^https?:\/\/([a-z0-9-]+)\.supabase\.co/i.exec(restUrl)?.[1] || '';
+				const schemaPath = path.join(process.cwd(), 'supabase_schema.sql');
+				if (mgmtToken && projRef && fs.existsSync(schemaPath)) {
+					const sql = fs.readFileSync(schemaPath, 'utf8');
+					const mgmtRes = await fetch(
+						`https://api.supabase.com/v1/projects/${projRef}/database/query`,
+						{
+							method: 'POST',
+							headers: {
+								Authorization: `Bearer ${mgmtToken}`,
+								'Content-Type': 'application/json',
+							},
+							body: JSON.stringify({ query: sql }),
+						},
+					);
+					if (mgmtRes.ok) {
+						results = await probeTables();
 					}
-					const json = await r.json();
-					return Array.isArray(json) ? json : [];
-				}),
-			);
+				}
+			}
 			if (missingTables.length > 0) {
 				throw new Error(
 					`Missing Supabase table(s): ${missingTables.join(', ')} — paste supabase_schema.sql into Supabase SQL Editor and click Run`,
