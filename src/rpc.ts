@@ -346,7 +346,18 @@ export async function buildPresencePayload(
 		};
 	}
 
-	if (config.mode === 'custom') {
+	const hasRichCustomFields = Boolean(
+		config.details ||
+			config.applicationId ||
+			config.largeImageKey ||
+			config.largeImageUrl ||
+			config.smallImageKey ||
+			config.smallImageUrl ||
+			(config.name && config.name !== 'Custom Status') ||
+			(Array.isArray(config.buttons) && config.buttons.length > 0),
+	);
+
+	if (config.mode === 'custom' && !hasRichCustomFields) {
 		return {
 			since,
 			activities: [
@@ -426,7 +437,7 @@ export async function buildPresencePayload(
 	}
 
 	const appForAssets =
-		config.mode === 'game' || config.mode === 'twitch'
+		config.mode === 'game' || config.mode === 'twitch' || config.mode === 'custom'
 			? config.applicationId || FALLBACK_EXTERNAL_APP_ID
 			: undefined;
 

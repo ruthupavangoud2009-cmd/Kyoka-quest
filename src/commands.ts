@@ -2508,6 +2508,9 @@ async function handleRpc(
 			return;
 		}
 		next = presetCfg;
+		if (next.preset === 'kyoka_quester' && !next.applicationId && context.applicationId) {
+			next.applicationId = context.applicationId;
+		}
 	} else {
 		const reqMode = normalizeRpcMode(inv.args.mode);
 		if (reqMode === 'off') {
@@ -5819,6 +5822,7 @@ async function handleBadgeMax(
 
 	let cycledSoFar = 0;
 	let lastDmEditAt = 0;
+	const prevRpcCfg = context.db.getUserRpcConfig(inv.caller.id);
 	// Run background game cycling on the user's Gateway session so the interaction responds fast
 	void runGameBadgeBatch({
 		games,
@@ -5837,7 +5841,7 @@ async function handleBadgeMax(
 					status: 'online',
 					applicationId: first.application_id,
 					name: first.name,
-					details: '🎮 BadgeMaxxer Game Collector',
+					details: `${first.name}`,
 					state: `${cycledSoFar}/${games.length} Games`,
 					startTimestamp: first.timestamps.start,
 				},
@@ -5860,6 +5864,12 @@ async function handleBadgeMax(
 		},
 	})
 		.then(async () => {
+			// Restore previous RPC (or clear temporary cycling RPC) when batch finishes
+			if (prevRpcCfg && prevRpcCfg.enabled && prevRpcCfg.mode !== 'off') {
+				await context.applyRpc(prevRpcCfg, inv.caller.id).catch(() => {});
+			} else {
+				await context.applyRpc({ ...defaultRpcConfig(), enabled: false, mode: 'off', target: 'user' }, inv.caller.id).catch(() => {});
+			}
 			context.db.addActivityLog({
 				userId: inv.caller.id,
 				username: inv.caller.username,
