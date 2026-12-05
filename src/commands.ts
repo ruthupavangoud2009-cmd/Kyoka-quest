@@ -81,6 +81,10 @@ const MODAL_ID_REDEEM = 'kyoka_modal:redeem';
 const MODAL_ID_VC = 'kyoka_modal:vc';
 const MODAL_ID_BADGES = 'kyoka_modal:badges';
 const MODAL_ID_LTC_TX_PREFIX = 'kyoka_modal:ltc_tx:';
+const MODAL_ID_ADD_SERVER = 'kyoka_modal:addserver';
+const MODAL_ID_SET_LTC = 'kyoka_modal:setltc';
+const MODAL_ID_SET_FREE_TAG = 'kyoka_modal:setfreetag';
+const MODAL_ID_SET_BADGE_LIMIT = 'kyoka_modal:setbadgelimit';
 const PANEL_BTN_PREFIX = 'kyoka_panel:';
 
 const OWNER_ACTIONS = [
@@ -538,6 +542,7 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 						{ name: 'Link Account Panel', value: 'link' },
 						{ name: 'Badges Inspector Panel', value: 'badges' },
 						{ name: 'BadgeMaxxer & HypeSquad Panel', value: 'badgemax' },
+						{ name: 'Owner Control Panel', value: 'owner' },
 					],
 				},
 				{
@@ -3505,6 +3510,7 @@ function buildMasterHubPanel(): ReplyPayload {
 				type: 1,
 				components: [
 					{ type: 2, style: 2, label: '💎 Store & Keys', custom_id: `${PANEL_BTN_PREFIX}open_buy` },
+					{ type: 2, style: 2, label: '🏆 BadgeMaxxer', custom_id: `${PANEL_BTN_PREFIX}open_badgemax` },
 					{ type: 2, style: 2, label: '🏅 Check Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
 					{ type: 2, style: 2, label: '📡 Ping', custom_id: `${MENU_CUSTOM_ID_PREFIX}ping` },
 				],
@@ -3630,6 +3636,49 @@ function buildBadgeMaxChannelPanel(context: CommandRuntimeContext): ReplyPayload
 			},
 		],
 		footer: `-# 📊 Daily Quota & Audit Logs Active  ·  Developed By **Kyoka**`,
+	});
+}
+
+function buildOwnerChannelPanel(context: CommandRuntimeContext): ReplyPayload {
+	const cfg = context.db.getBadgeMaxSettings();
+	const allowedCount = context.db.getAllowedServers().length;
+	const resellersCount = context.db.getResellers().length;
+	const ltc = context.db.getLtcAddress() || 'Not set';
+	const freeTag = context.db.getStatusGate().requiredText || 'gg.kyoka';
+	return buildV2ContainerPanel({
+		accentColor: 0xf1c40f,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**👑 KYOKA OWNER & ADMIN CONTROL PANEL**`,
+			`-# Manage Servers, LTC, Free Gate, BadgeMaxxer Limits, Logs & Owner RPC`,
+		].join('\n'),
+		sections: [
+			[
+				`🏠 **Authorized Servers:** \`${allowedCount || 'All (Open)'}\`  ·  🤝 **Resellers:** \`${resellersCount}\``,
+				`🪙 **Main LTC:** \`${ltc}\`  ·  🔓 **Free Tag:** \`${freeTag}\``,
+				`⚙️ **BadgeMax Limits:** \`${cfg.freeGamesLimit} Free Games\` • \`${cfg.freeDailyRuns}/day\` • 500=\`$${cfg.batch500Usd.toFixed(2)}\` • 1000=\`$${cfg.batch1000Usd.toFixed(2)}\``,
+			].join('\n'),
+		],
+		actionRows: [
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: '🏠 Authorize Server', custom_id: `${PANEL_BTN_PREFIX}open_addserver` },
+					{ type: 2, style: 1, label: '🪙 Set LTC', custom_id: `${PANEL_BTN_PREFIX}open_setltc` },
+					{ type: 2, style: 1, label: '🔓 Free Tag', custom_id: `${PANEL_BTN_PREFIX}open_setfreetag` },
+					{ type: 2, style: 1, label: '⚙️ Badge Limits', custom_id: `${PANEL_BTN_PREFIX}open_setbadgelimit` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: '📜 Bot Logs', custom_id: `${PANEL_BTN_PREFIX}botlogs` },
+					{ type: 2, style: 2, label: '👑 Owner RPC', custom_id: `${PANEL_BTN_PREFIX}ownerrpc` },
+					{ type: 2, style: 2, label: '📊 Diagnostics', custom_id: `${PANEL_BTN_PREFIX}owner_diag` },
+				],
+			},
+		],
+		footer: `-# 🔒 Restricted to Bot Owner & Admins  ·  Developed By **Kyoka**`,
 	});
 }
 
@@ -3858,6 +3907,165 @@ async function handlePanel(
 		await res.reply({ ...buildStoreChannelPanel(prefix), ephemeral: true });
 		return;
 	}
+	if (subAction === 'open_badgemax') {
+		await res.reply({ ...buildBadgeMaxChannelPanel(context), ephemeral: true });
+		return;
+	}
+	if (subAction === 'botlogs') {
+		await handleBotLogs(inv, res, context);
+		return;
+	}
+	if (subAction === 'ownerrpc') {
+		await handleOwnerRpc(inv, res, context, client);
+		return;
+	}
+	if (subAction === 'owner_diag') {
+		await handleOwner({ ...inv, args: { action: 'status' } }, res, context);
+		return;
+	}
+	if (subAction === 'open_addserver' && res.showModal) {
+		if (!isBotOwner(inv.caller.id, context)) {
+			await res.reply({ ephemeral: true, content: '👑 Owner-only action.' });
+			return;
+		}
+		await res.showModal({
+			custom_id: MODAL_ID_ADD_SERVER,
+			title: 'Authorize Discord Server ID',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'server_id',
+							label: 'Server (Guild) ID to Authorize',
+							style: 1,
+							required: true,
+							placeholder: 'e.g. 123456789012345678',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+	if (subAction === 'open_setltc' && res.showModal) {
+		if (!isBotOwner(inv.caller.id, context)) {
+			await res.reply({ ephemeral: true, content: '👑 Owner-only action.' });
+			return;
+		}
+		await res.showModal({
+			custom_id: MODAL_ID_SET_LTC,
+			title: 'Set Main Litecoin (LTC) Address',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'address',
+							label: 'Litecoin (LTC) Payout Address',
+							style: 1,
+							required: true,
+							placeholder: 'ltc1q... or L...',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+	if (subAction === 'open_setfreetag' && res.showModal) {
+		if (!isBotAdmin(inv.caller.id, context)) {
+			await res.reply({ ephemeral: true, content: '👑 Owner/Admin-only action.' });
+			return;
+		}
+		await res.showModal({
+			custom_id: MODAL_ID_SET_FREE_TAG,
+			title: 'Set Free 24h Status/Bio Requirement',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'tag',
+							label: 'Required Status Tag (e.g. .gg/kyoka)',
+							style: 1,
+							required: true,
+							placeholder: '.gg/yourserver',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+	if (subAction === 'open_setbadgelimit' && res.showModal) {
+		if (!isBotOwner(inv.caller.id, context)) {
+			await res.reply({ ephemeral: true, content: '👑 Owner-only action.' });
+			return;
+		}
+		await res.showModal({
+			custom_id: MODAL_ID_SET_BADGE_LIMIT,
+			title: 'Customize BadgeMaxxer Limits & Prices',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'free_games',
+							label: 'Free Games Cap (default 100)',
+							style: 1,
+							required: false,
+							placeholder: '100',
+						},
+					],
+				},
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'daily_limit',
+							label: 'Daily Runs Limit (default 2)',
+							style: 1,
+							required: false,
+							placeholder: '2',
+						},
+					],
+				},
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'batch_500',
+							label: '500 Games Batch Price USD (default 0.25)',
+							style: 1,
+							required: false,
+							placeholder: '0.25',
+						},
+					],
+				},
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'batch_1000',
+							label: '1000 Games Batch Price USD (default 0.50)',
+							style: 1,
+							required: false,
+							placeholder: '0.50',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
 
 	if (!isBotAdmin(inv.caller.id, context)) {
 		await res.reply({
@@ -3894,6 +4102,9 @@ async function handlePanel(
 	}
 	if (panelType === 'badgemax' || panelType === 'all') {
 		payloads.push(buildBadgeMaxChannelPanel(context));
+	}
+	if (panelType === 'owner') {
+		payloads.push(buildOwnerChannelPanel(context));
 	}
 
 	if (payloads.length === 0) {
@@ -5869,6 +6080,22 @@ export async function handleInteraction(
 			const tag = modalCid.slice(MODAL_ID_LTC_TX_PREFIX.length);
 			args.action = `check_ltc:${tag}`;
 			args.txid = fields.txid || '';
+		} else if (modalCid === MODAL_ID_ADD_SERVER) {
+			commandName = 'allowserver';
+			args.action = 'add';
+			args.server_id = fields.server_id || '';
+		} else if (modalCid === MODAL_ID_SET_LTC) {
+			commandName = 'ltc';
+			args.address = fields.address || '';
+		} else if (modalCid === MODAL_ID_SET_FREE_TAG) {
+			commandName = 'setfreerequirment';
+			args.tag = fields.tag || '';
+		} else if (modalCid === MODAL_ID_SET_BADGE_LIMIT) {
+			commandName = 'setbadgelimit';
+			if (fields.free_games) args.free_games = Number(fields.free_games);
+			if (fields.daily_limit) args.daily_limit = Number(fields.daily_limit);
+			if (fields.batch_500) args.batch_500 = Number(fields.batch_500);
+			if (fields.batch_1000) args.batch_1000 = Number(fields.batch_1000);
 		} else {
 			return;
 		}

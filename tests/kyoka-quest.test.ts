@@ -1140,6 +1140,24 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			'app-123',
 		);
 		assert.ok(JSON.stringify(messagesCreated.at(-1).payload.components).includes('AUDIT LOGS'));
+
+		const beforeOwnerPanel = messagesCreated.length;
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-pan-owner', channel_id: 'ch1', guild_id: 'g1', content: '!panel owner <#111222333444555666>', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.ok(
+			messagesCreated
+				.slice(beforeOwnerPanel)
+				.some(
+					(m) =>
+						m.channelId === '111222333444555666' &&
+						m.payload.components?.[0]?.type === 17 &&
+						JSON.stringify(m.payload.components).includes('OWNER & ADMIN CONTROL PANEL'),
+				),
+		);
 		await handlePrefixMessage(
 			mockClient,
 			{ id: 'm4', channel_id: 'ch1', guild_id: 'g1', content: '!vc 111111111111111111 222222222222222222 stream mute', author: { id: 'u-caller', username: 'Caller' } },
