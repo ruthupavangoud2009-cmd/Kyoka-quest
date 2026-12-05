@@ -1,7 +1,8 @@
 import type { RESTPostAPIChatInputApplicationCommandsJSONBody } from 'discord-api-types/v10';
 import type { Client } from '@discordjs/core';
 import type { GateMatchScope, UserStatusBioStore } from './bioGate';
-import type { KeepOnlineConfig, KyokaDatabase } from './database';
+import type { KeepOnlineConfig, KyokaDatabase, TicketRecord } from './database';
+import { buttonEmoji, inlineEmoji } from './emojis';
 import {
 	COMMAND_DOCS,
 	type CommandCategory,
@@ -86,7 +87,10 @@ const MODAL_ID_SET_LTC = 'kyoka_modal:setltc';
 const MODAL_ID_SET_FREE_TAG = 'kyoka_modal:setfreetag';
 const MODAL_ID_SET_BADGE_LIMIT = 'kyoka_modal:setbadgelimit';
 const MODAL_ID_BADGE_GAMES = 'kyoka_modal:badge_games';
+const MODAL_ID_BADGE_HRS = 'kyoka_modal:badge_hrs';
+const MODAL_ID_BADGE_STREAM = 'kyoka_modal:badge_stream';
 const PANEL_BTN_PREFIX = 'kyoka_panel:';
+const TICKET_BTN_PREFIX = 'kyoka_ticket:';
 
 const OWNER_ACTIONS = [
 	{ name: 'status — Diagnostics & config overview', value: 'status' },
@@ -760,9 +764,58 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 					required: false,
 				},
 				{
+					name: 'bot_name',
+					description: 'Custom Store Bot Name for this server',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
+					name: 'media_url',
+					description: 'Custom Banner/GIF URL for your reseller store panel',
+					type: OPT_TYPE_STRING,
+					required: false,
+				},
+				{
 					name: 'channel',
 					description: 'Channel to post the reseller panel into',
 					type: OPT_TYPE_CHANNEL,
+					required: false,
+				},
+			],
+		},
+		{
+			name: 'ticket',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Manage Private Checkout & Support Tickets',
+			options: [
+				{
+					name: 'action',
+					description: 'Ticket action',
+					type: OPT_TYPE_STRING,
+					required: true,
+					choices: [
+						{ name: 'open — Open a new ticket', value: 'open' },
+						{ name: 'close — Close current ticket', value: 'close' },
+						{ name: 'add — Add a user to current ticket', value: 'add' },
+						{ name: 'list — List open tickets', value: 'list' },
+						{ name: 'panel — Post a Ticket Support Panel', value: 'panel' },
+					],
+				},
+				{
+					name: 'plan',
+					description: 'Plan for open (7d, 30d, or support)',
+					type: OPT_TYPE_STRING,
+					required: false,
+					choices: [
+						{ name: '⚡ 7 Days Premium', value: '7d' },
+						{ name: '👑 30 Days Premium', value: '30d' },
+						{ name: '💬 Support Ticket', value: 'support' },
+					],
+				},
+				{
+					name: 'user',
+					description: 'User to add (for action:add)',
+					type: OPT_TYPE_USER,
 					required: false,
 				},
 			],
@@ -1278,6 +1331,7 @@ function buildV2ContainerPanel(opts: {
 	accentColor?: number;
 	header: string;
 	thumbnailUrl?: string;
+	bannerUrl?: string;
 	sections: string[];
 	actionRows?: any[];
 	footer?: string;
@@ -1292,6 +1346,12 @@ function buildV2ContainerPanel(opts: {
 		});
 	} else {
 		children.push({ type: 10, content: opts.header });
+	}
+	if (opts.bannerUrl) {
+		children.push({
+			type: 12,
+			items: [{ media: { url: opts.bannerUrl } }],
+		});
 	}
 	for (const sec of opts.sections) {
 		children.push({ type: 14, divider: true, spacing: 1 });
@@ -2210,17 +2270,18 @@ function buildRpcStudioPayload(
 	return buildV2ContainerPanel({
 		accentColor: cfg.enabled ? 0x57f287 : 0x8b5cf6,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**🎮 KYOKA QUEST — RICH PRESENCE (RPC) STUDIO**`,
-			`-# Select any preset, open Custom Wizard, or set Kyoka Quester RPC`,
+			`**${inlineEmoji('rpc')} KYOKAQUESTER — PANEL RPC**`,
+			`-# Developed by **@Aizen**  ·  Select any preset or Custom Wizard below`,
 		].join('\n'),
 		sections: [
 			[
 				...(note ? [note, ``] : []),
-				`⚡ **Current RPC:** ${describeRpcConfig(cfg)}`,
-				`⌨️ **Quick CLI:** \`${prefix}rpc preset kyoka_quester\` or \`${prefix}rpc spotify "Starboy" "The Weeknd"\``,
+				`${inlineEmoji('owner')} **Current RPC:** ${describeRpcConfig(cfg)}`,
+				`⌨️ **Quick CLI:** \`${prefix}rpc preset gta6_troll\` or \`${prefix}rpc spotify "Starboy" "The Weeknd"\``,
 			].join('\n'),
-			`**🔥 1-Click Presets:**\n${presetLines}`,
+			`**${inlineEmoji('fire')} 1-Click Presets:**\n${presetLines}`,
 		],
 		actionRows: [
 			{
@@ -2229,22 +2290,25 @@ function buildRpcStudioPayload(
 					{
 						type: 3,
 						custom_id: RPC_SELECT_ID,
-						placeholder: '⚡ Select any Rich Presence preset (Kyoka, GTA6, Minecraft, Spotify)...',
+						placeholder: '⚡ Select all & presets (GTA-6, Minecraft, Terraria, Spotify)...',
 						options: [
 							...Object.entries(RPC_PRESETS).map(([key, entry]) => ({
 								label: entry.label,
 								value: `preset:${key}`,
+								emoji: buttonEmoji('rpc'),
 								description: entry.description.slice(0, 100),
 								default: cfg.preset === key && cfg.enabled,
 							})),
 							{
 								label: 'Custom RPC Wizard',
 								value: 'wizard',
+								emoji: buttonEmoji('star'),
 								description: 'Open custom form to set any Game, Spotify, Twitch, or Status',
 							},
 							{
 								label: 'Turn Off RPC',
 								value: 'off',
+								emoji: buttonEmoji('exit'),
 								description: 'Clear active Rich Presence cleanly',
 							},
 						],
@@ -2254,25 +2318,25 @@ function buildRpcStudioPayload(
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 3, label: '👑 Kyoka Quester', custom_id: `${RPC_BTN_PREFIX}preset:kyoka_quester` },
-					{ type: 2, style: 1, label: '🎮 Minecraft', custom_id: `${RPC_BTN_PREFIX}preset:minecraft` },
-					{ type: 2, style: 1, label: '🚗 GTA6 Troll', custom_id: `${RPC_BTN_PREFIX}preset:gta6_troll` },
-					{ type: 2, style: 3, label: '🎵 Spotify', custom_id: `${RPC_BTN_PREFIX}preset:spotify` },
-					{ type: 2, style: 2, label: '✨ Custom Wizard', custom_id: `${RPC_BTN_PREFIX}wizard` },
+					{ type: 2, style: 3, label: 'GTA-6', emoji: buttonEmoji('game'), custom_id: `${RPC_BTN_PREFIX}preset:gta6` },
+					{ type: 2, style: 1, label: 'GTA 6 Online', emoji: buttonEmoji('fire'), custom_id: `${RPC_BTN_PREFIX}preset:gta6_troll` },
+					{ type: 2, style: 3, label: 'Minecraft', emoji: buttonEmoji('rpc'), custom_id: `${RPC_BTN_PREFIX}preset:minecraft` },
+					{ type: 2, style: 1, label: 'Terraria', emoji: buttonEmoji('star'), custom_id: `${RPC_BTN_PREFIX}preset:terraria` },
+					{ type: 2, style: 2, label: 'Custom', emoji: buttonEmoji('owner'), custom_id: `${RPC_BTN_PREFIX}wizard` },
 				],
 			},
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 2, label: '📺 Twitch', custom_id: `${RPC_BTN_PREFIX}preset:twitch` },
-					{ type: 2, style: 2, label: '⚔️ Dota 2', custom_id: `${RPC_BTN_PREFIX}preset:dota2` },
-					{ type: 2, style: 2, label: '💻 Desktop IPC', custom_id: `${RPC_BTN_PREFIX}desktop` },
-					{ type: 2, style: 4, label: '🛑 Turn Off', custom_id: `${RPC_BTN_PREFIX}off` },
-					{ type: 2, style: 2, label: '📚 Help', custom_id: `${HELP_TAB_PREFIX}rpc` },
+					{ type: 2, style: 1, label: 'Kyoka Quester', emoji: buttonEmoji('crown'), custom_id: `${RPC_BTN_PREFIX}preset:kyoka_quester` },
+					{ type: 2, style: 3, label: 'Spotify', emoji: buttonEmoji('stream'), custom_id: `${RPC_BTN_PREFIX}preset:spotify` },
+					{ type: 2, style: 2, label: 'Twitch', emoji: buttonEmoji('vc'), custom_id: `${RPC_BTN_PREFIX}preset:twitch` },
+					{ type: 2, style: 4, label: 'Turn Off', emoji: buttonEmoji('exit'), custom_id: `${RPC_BTN_PREFIX}off` },
+					{ type: 2, style: 2, label: 'Help', emoji: buttonEmoji('help'), custom_id: `${HELP_TAB_PREFIX}rpc` },
 				],
 			},
 		],
-		footer: `-# 🎮 Rich Presence Engine  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('rpc')} Rich Presence Engine  ·  Developed by **@Aizen**`,
 	});
 }
 
@@ -2830,9 +2894,9 @@ async function deliverKeyToUser(
 	prefix: string,
 ): Promise<void> {
 	const msg =
-		`🎉 **${planLabel} Key Generated!**\n` +
-		`🔑 Your 1-time key: \`${keyCode}\`\n` +
-		`Redeem it now with \`/redeem key:${keyCode}\` (or \`${prefix}redeem ${keyCode}\`).`;
+		`🎉 **${planLabel} Key Activated / Generated!**\n` +
+		`🔑 **Tap/Copy your 1-time key below:**\n\`\`\`\n${keyCode}\n\`\`\`\n` +
+		`Redeem it with \`/redeem key:${keyCode}\` (or \`${prefix}redeem ${keyCode}\`) or click **Redeem Key** on any Store panel!`;
 
 	let dmed = false;
 	try {
@@ -2849,7 +2913,7 @@ async function deliverKeyToUser(
 
 	await res.reply({
 		ephemeral: true,
-		content: dmed ? `${msg}\n\n📬 Also sent to your DMs!` : msg,
+		content: dmed ? `${msg}\n📬 Also sent to your DMs!` : msg,
 	});
 }
 
@@ -3044,7 +3108,7 @@ async function handleBuy(
 
 	if (subAction === 'prem_7d' || subAction === 'prem_30d') {
 		if (inv.source === 'slash' || inv.source === 'button') {
-			await res.defer(false);
+			await res.defer(true);
 		}
 		const isMonth = subAction === 'prem_30d';
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
@@ -3059,22 +3123,23 @@ async function handleBuy(
 		const ltcPrice = await getLtcPriceUsd();
 		const expectedLtc = (priceUsd / ltcPrice).toFixed(6);
 		const tag = isMonth ? '30d' : '7d';
+		const sellerId = resellerCfg?.ownerId || context.ownerId || null;
 
-		await res.updateOrReply({
+		const checkoutPayload: ReplyPayload = {
 			embeds: [
 				{
-					title: `💎 Checkout — ${basePlanInfo.label} ($${priceUsd.toFixed(2)})`,
+					title: `${inlineEmoji('ticket')} Checkout Ticket — ${basePlanInfo.label} ($${priceUsd.toFixed(2)})`,
 					color: 0xf1c40f,
 					description:
-						`Send **\`${expectedLtc} LTC\`** (~$${priceUsd.toFixed(2)} USD) to the Litecoin address below, then click **Enter TXID & Verify**:\n\n` +
-						`**LTC Address:** \`${ltcAddress || 'Not configured — ask Owner to run *ltc <address>'}\``,
+						`<@${inv.caller.id}> Send **\`${expectedLtc} LTC\`** (~$${priceUsd.toFixed(2)} USD) to the ${resellerCfg ? '**Reseller**' : '**Owner**'} Litecoin address below, then click **Submit TXID**!\n\n` +
+						`**LTC Address (Tap to copy):**\n\`\`\`\n${ltcAddress || 'Not configured — ask Owner to run *ltc <address>'}\n\`\`\``,
 					fields: [
 						{ name: 'Amount (LTC)', value: `\`${expectedLtc} LTC\``, inline: true },
 						{ name: 'Price (USD)', value: `$${priceUsd.toFixed(2)}`, inline: true },
 						{ name: 'LTC Rate', value: `$${ltcPrice.toFixed(2)}`, inline: true },
 					],
 					footer: {
-						text: 'Or pay instantly using your confirmed /balance from /deposit!',
+						text: 'Once TXID is verified, your 1-time Key is sent to your DMs!',
 					},
 				},
 			],
@@ -3084,32 +3149,101 @@ async function handleBuy(
 					components: [
 						{
 							type: 2,
+							style: 1,
+							label: 'Submit TXID',
+							emoji: buttonEmoji('check'),
+							custom_id: `${BUY_BTN_PREFIX}tx_modal:${tag}`,
+						},
+						{
+							type: 2,
 							style: 3,
-							label: '⚡ Auto-Check Payment',
+							label: 'Auto-Check Payment',
+							emoji: buttonEmoji('ltc'),
 							custom_id: `${BUY_BTN_PREFIX}check_ltc:${tag}`,
 						},
 						{
 							type: 2,
 							style: 1,
-							label: '🔍 Enter TXID',
-							custom_id: `${BUY_BTN_PREFIX}tx_modal:${tag}`,
-						},
-						{
-							type: 2,
-							style: 1,
-							label: `💳 $${priceUsd.toFixed(2)} Balance`,
+							label: `$${priceUsd.toFixed(2)} Balance`,
+							emoji: buttonEmoji('wallet'),
 							custom_id: `${BUY_BTN_PREFIX}pay_bal:${tag}`,
 						},
+					],
+				},
+				{
+					type: 1,
+					components: [
 						{
 							type: 2,
-							style: 2,
-							label: '⬅ Back',
-							custom_id: `${BUY_BTN_PREFIX}premium`,
+							style: 3,
+							label: 'Approve & Send Key (Seller)',
+							emoji: buttonEmoji('crown'),
+							custom_id: `${TICKET_BTN_PREFIX}approve:${inv.caller.id}:${tag}`,
+						},
+						{
+							type: 2,
+							style: 4,
+							label: 'Close Ticket',
+							emoji: buttonEmoji('exit'),
+							custom_id: `${TICKET_BTN_PREFIX}close`,
 						},
 					],
 				},
 			],
-		});
+		};
+
+		// Try creating a private ticket thread in the channel when in a server
+		let ticketThreadId: string | null = null;
+		if (!inv.inDm && inv.channelId && client?.rest?.post) {
+			try {
+				const cleanUser = (inv.caller.username || 'user')
+					.toLowerCase()
+					.replace(/[^a-z0-9_-]/g, '')
+					.slice(0, 20) || 'user';
+				const thread = (await client.rest.post(`/channels/${inv.channelId}/threads`, {
+					body: {
+						name: `ticket-${cleanUser}-${tag}`,
+						type: 12, // GUILD_PRIVATE_THREAD
+						auto_archive_duration: 1440,
+						invitable: false,
+					},
+				})) as any;
+				if (thread?.id) {
+					ticketThreadId = String(thread.id);
+					await client.rest.put(`/channels/${ticketThreadId}/thread-members/${inv.caller.id}`).catch(() => {});
+					if (sellerId && sellerId !== inv.caller.id) {
+						await client.rest.put(`/channels/${ticketThreadId}/thread-members/${sellerId}`).catch(() => {});
+					}
+					await client.api.channels.createMessage(ticketThreadId, checkoutPayload);
+					const ticketId = `tkt_${Date.now()}_${inv.caller.id.slice(-4)}`;
+					context.db.saveTicket({
+						ticketId,
+						channelId: ticketThreadId,
+						guildId: inv.guildId || 'global',
+						userId: inv.caller.id,
+						plan: planKey,
+						priceUsd,
+						ltcAddress,
+						resellerId: resellerCfg?.ownerId || null,
+						status: 'open',
+						createdAt: new Date().toISOString(),
+						updatedAt: new Date().toISOString(),
+					});
+				}
+			} catch {
+				ticketThreadId = null;
+			}
+		}
+
+		if (ticketThreadId) {
+			await res.reply({
+				ephemeral: true,
+				content: `${inlineEmoji('ticket')} **Private Checkout Ticket Opened:** <#${ticketThreadId}>\nClick the link to view the LTC address & submit your TXID!`,
+			});
+			return;
+		}
+
+		await res.updateOrReply({ ...checkoutPayload, ephemeral: true });
 		return;
 	}
 
@@ -3539,30 +3673,38 @@ function buildQuestsChannelPanel(): ReplyPayload {
 	return buildV2ContainerPanel({
 		accentColor: 0x57f287,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**🎯 KYOKA QUESTS PANEL**`,
-			`-# Self-Service Quest Solver — no commands needed!`,
+			`**${inlineEmoji('quest')} KYOKAQUESTER — QUEST PANEL**`,
+			`-# Developed by **@Aizen**  ·  Complete Discord Quests automatically`,
 		].join('\n'),
 		sections: [
 			[
-				`**1.** Click **🔗 Link Token** once *(saved permanently in database)*`,
-				`**2.** Click **🔍 Scan Quests** to pick 1 quest or **🚀 Run All** ✨ *Premium*`,
-				`**3.** Click **🎁 Claim Rewards** or **⏱️ Countdown** anytime`,
+				`${inlineEmoji('link')} **Step 1:** Click **Link Token** once *(AES-256 saved in Supabase)*`,
+				`${inlineEmoji('quest')} **Quests:** Starts **1 quest** for Free users • **Quest All:** ✨ **Premium**`,
+				`${inlineEmoji('history')} **See History** of quests done • **Scan & Rewards** to claim • **Get Key** for Store`,
 			].join('\n'),
 		],
 		actionRows: [
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 1, label: '🔗 Link Token', custom_id: `${PANEL_BTN_PREFIX}open_link` },
-					{ type: 2, style: 3, label: '🔍 Scan Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}quests` },
-					{ type: 2, style: 3, label: '🚀 Run All Quests', custom_id: `${MENU_CUSTOM_ID_PREFIX}run` },
-					{ type: 2, style: 2, label: '🎁 Claim', custom_id: `${MENU_CUSTOM_ID_PREFIX}claim` },
-					{ type: 2, style: 2, label: '⏱️ Countdown', custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown` },
+					{ type: 2, style: 3, label: 'Quests (1x)', emoji: buttonEmoji('quest'), custom_id: `${MENU_CUSTOM_ID_PREFIX}quests` },
+					{ type: 2, style: 1, label: 'Quest All (Prem)', emoji: buttonEmoji('fire'), custom_id: `${MENU_CUSTOM_ID_PREFIX}run` },
+					{ type: 2, style: 2, label: 'See History', emoji: buttonEmoji('history'), custom_id: `${PANEL_BTN_PREFIX}quest_history` },
+					{ type: 2, style: 3, label: 'Scan & Rewards', emoji: buttonEmoji('claim'), custom_id: `${MENU_CUSTOM_ID_PREFIX}claim` },
+					{ type: 2, style: 1, label: 'Get Key', emoji: buttonEmoji('key'), custom_id: `${PANEL_BTN_PREFIX}open_buy` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: 'Link Token', emoji: buttonEmoji('link'), custom_id: `${PANEL_BTN_PREFIX}open_link` },
+					{ type: 2, style: 2, label: 'Countdown', emoji: buttonEmoji('timer'), custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown` },
 				],
 			},
 		],
-		footer: `-# ⚡ Auto-DM on Quest Completion  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('quest')} Auto-DM on Quest Completion  ·  Developed by **@Aizen**`,
 	});
 }
 
@@ -3570,12 +3712,13 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 	return buildV2ContainerPanel({
 		accentColor: 0x9b59b6,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**🎙️ KYOKA 24/7 VOICE & STREAM**`,
-			`-# Stay in Voice Channel 24/7 with Live Stream even while offline`,
+			`**${inlineEmoji('vc')} KYOKAQUESTER — PANEL VC**`,
+			`-# Developed by **@Aizen**  ·  Stay AFK in VC with Live Stream 24/7`,
 		].join('\n'),
 		sections: [
-			`Select a quick action from the dropdown or click a button below — or use \`${prefix}vc <channel_id> stream\`.`,
+			`Enter your Voice Channel ID via **Join VC**, then toggle **Stream On/Off**, **Mute On/Off**, or **Exit** — or use \`${prefix}vc <channel_id> stream\`.`,
 		],
 		actionRows: [
 			{
@@ -3586,12 +3729,12 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 						custom_id: VC_SELECT_ID,
 						placeholder: '⚡ Choose a 24/7 Voice Channel option...',
 						options: [
-							{ label: '🎙️ Join VC & Go Live (Stream)', value: 'open_vc', description: 'Enter Voice Channel ID & start 24/7 Live Stream' },
-							{ label: '🔴 Toggle Live Stream', value: 'stream', description: 'Turn Go Live (op 18) ON or OFF in current VC' },
-							{ label: '🔇 Toggle Self Mute', value: 'mute', description: 'Mute or Unmute your mic in VC' },
-							{ label: '🎧 Toggle Self Deafen', value: 'deaf', description: 'Deafen or Undeafen in VC' },
-							{ label: '📷 Toggle Camera', value: 'video', description: 'Turn VC camera flag ON or OFF' },
-							{ label: '🚪 Leave Voice Channel', value: 'leave', description: 'Disconnect from 24/7 VC' },
+							{ label: 'Join VC & Go Live (Stream)', value: 'open_vc', emoji: buttonEmoji('vc'), description: 'Enter Voice Channel ID & start 24/7 Live Stream' },
+							{ label: 'Stream On / Off', value: 'stream', emoji: buttonEmoji('stream'), description: 'Turn Go Live (op 18) ON or OFF in current VC' },
+							{ label: 'Mute On / Off', value: 'mute', emoji: buttonEmoji('mute'), description: 'Mute or Unmute your mic in VC' },
+							{ label: 'Deafen On / Off', value: 'deaf', emoji: buttonEmoji('deaf'), description: 'Deafen or Undeafen in VC' },
+							{ label: 'Camera On / Off', value: 'video', emoji: buttonEmoji('game'), description: 'Turn VC camera flag ON or OFF' },
+							{ label: 'Exit Voice Channel', value: 'leave', emoji: buttonEmoji('exit'), description: 'Disconnect from 24/7 VC' },
 						],
 					},
 				],
@@ -3599,15 +3742,15 @@ function buildVcChannelPanel(prefix: string): ReplyPayload {
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 3, label: '🎙️ Join & Stream VC', custom_id: `${PANEL_BTN_PREFIX}open_vc` },
-					{ type: 2, style: 1, label: '🔴 Toggle Stream', custom_id: `${VC_BTN_PREFIX}stream` },
-					{ type: 2, style: 2, label: '🔇 Mute', custom_id: `${VC_BTN_PREFIX}mute` },
-					{ type: 2, style: 2, label: '🎧 Deafen', custom_id: `${VC_BTN_PREFIX}deaf` },
-					{ type: 2, style: 4, label: '🚪 Leave', custom_id: `${VC_BTN_PREFIX}leave` },
+					{ type: 2, style: 3, label: 'Join VC', emoji: buttonEmoji('vc'), custom_id: `${PANEL_BTN_PREFIX}open_vc` },
+					{ type: 2, style: 1, label: 'Stream On/Off', emoji: buttonEmoji('stream'), custom_id: `${VC_BTN_PREFIX}stream` },
+					{ type: 2, style: 2, label: 'Mute On/Off', emoji: buttonEmoji('mute'), custom_id: `${VC_BTN_PREFIX}mute` },
+					{ type: 2, style: 2, label: 'Deafen', emoji: buttonEmoji('deaf'), custom_id: `${VC_BTN_PREFIX}deaf` },
+					{ type: 2, style: 4, label: 'Exit', emoji: buttonEmoji('exit'), custom_id: `${VC_BTN_PREFIX}leave` },
 				],
 			},
 		],
-		footer: `-# 🎙️ Auto-Reconnect Watchdog Active  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('vc')} Auto-Reconnect Watchdog Active  ·  Developed by **@Aizen**`,
 	});
 }
 
@@ -3706,59 +3849,54 @@ function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload 
 		batch1000Usd: 0.5,
 	};
 	return buildV2ContainerPanel({
-		accentColor: 0xf1c40f,
+		accentColor: 0xeb459e,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**🏅 KYOKA BADGES, BADGEMAXXER & HYPESQUAD**`,
-			`-# Pick any exact badge or game batch below — each badge has its own button!`,
+			`**${inlineEmoji('badge')} KYOKAQUESTER — BADGE PANEL**`,
+			`-# Developed by **@Aizen**  ·  Select any badge or hours/games target below`,
 		].join('\n'),
 		sections: [
 			[
-				`🏅 **Badge Inspector** — Check all Discord profile flags & Kyoka Plan`,
-				`🎮 **Game Collector Batches** — \`${cfg.freeGamesLimit} Free/day\`, \`250\`, \`500\` (\`$${cfg.batch500Usd.toFixed(2)}\`), \`1000\` (\`$${cfg.batch1000Usd.toFixed(2)}\`), \`1500 Max\`, or Custom`,
-				`💜 **HypeSquad Houses** — Bravery, Brilliance, Balance, or Leave`,
-				`📺 **Special Badges** — Streamer Mode, Dedicated Game Time, & Active Developer`,
+				`${inlineEmoji('timer')} **Hrs Played** — Free: \`50–100 hrs/day\` • Premium: \`200–400 hrs/day\``,
+				`${inlineEmoji('stream')} **Streamer Badge** — Free: \`20–30 hrs\` • Premium: \`80–100 hrs\``,
+				`${inlineEmoji('game')} **Games Tried** — Free: \`60–${cfg.freeGamesLimit} games/day\` • Premium: \`300–500+ games/day\``,
+				`💜 **HypeSquad & More** — Bravery / Brilliance / Balance / Active Dev *(Live DM progress)*`,
 			].join('\n'),
 		],
 		actionRows: [
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 1, label: '🏅 My Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
-					{ type: 2, style: 2, label: '👤 Check User', custom_id: `${PANEL_BTN_PREFIX}open_badges` },
-					{ type: 2, style: 2, label: '📊 Daily Limits', custom_id: `${BADGE_BTN_PREFIX}limits` },
-					{ type: 2, style: 2, label: '🔢 Custom Games', custom_id: `${BADGE_BTN_PREFIX}open_custom` },
+					{ type: 2, style: 3, label: 'Hrs Played', emoji: buttonEmoji('timer'), custom_id: `${BADGE_BTN_PREFIX}open_hrs` },
+					{ type: 2, style: 1, label: 'Streamer Badge', emoji: buttonEmoji('stream'), custom_id: `${BADGE_BTN_PREFIX}open_streamer` },
+					{ type: 2, style: 3, label: 'Games Tried', emoji: buttonEmoji('game'), custom_id: `${BADGE_BTN_PREFIX}open_custom` },
+					{ type: 2, style: 2, label: 'My Badges', emoji: buttonEmoji('badge'), custom_id: `${PANEL_BTN_PREFIX}check_badges` },
+					{ type: 2, style: 2, label: 'My Limits', emoji: buttonEmoji('history'), custom_id: `${BADGE_BTN_PREFIX}limits` },
 				],
 			},
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
-					{ type: 2, style: 1, label: '🎯 250 Games', custom_id: `${BADGE_BTN_PREFIX}run:250` },
-					{ type: 2, style: 1, label: `🔥 500 ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
-					{ type: 2, style: 1, label: `💎 1000 ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
-					{ type: 2, style: 1, label: '👑 1500 Max', custom_id: `${BADGE_BTN_PREFIX}run:1500` },
+					{ type: 2, style: 3, label: `${cfg.freeGamesLimit} (Free)`, emoji: buttonEmoji('game'), custom_id: `${BADGE_BTN_PREFIX}run:100` },
+					{ type: 2, style: 1, label: '250 Games', emoji: buttonEmoji('star'), custom_id: `${BADGE_BTN_PREFIX}run:250` },
+					{ type: 2, style: 1, label: `500 ($${cfg.batch500Usd.toFixed(2)})`, emoji: buttonEmoji('fire'), custom_id: `${BADGE_BTN_PREFIX}run:500` },
+					{ type: 2, style: 1, label: `1000 ($${cfg.batch1000Usd.toFixed(2)})`, emoji: buttonEmoji('store'), custom_id: `${BADGE_BTN_PREFIX}run:1000` },
+					{ type: 2, style: 1, label: '1500 Max', emoji: buttonEmoji('crown'), custom_id: `${BADGE_BTN_PREFIX}run:1500` },
 				],
 			},
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 2, label: '💜 Bravery', custom_id: `${BADGE_BTN_PREFIX}hs:1` },
-					{ type: 2, style: 2, label: '❤️ Brilliance', custom_id: `${BADGE_BTN_PREFIX}hs:2` },
-					{ type: 2, style: 2, label: '💚 Balance', custom_id: `${BADGE_BTN_PREFIX}hs:3` },
-					{ type: 2, style: 4, label: '🚪 Leave HS', custom_id: `${BADGE_BTN_PREFIX}hs:0` },
-				],
-			},
-			{
-				type: 1,
-				components: [
-					{ type: 2, style: 3, label: '📺 Streamer Badge', custom_id: `${BADGE_BTN_PREFIX}streamer` },
-					{ type: 2, style: 1, label: '🕹️ Game Time Badge', custom_id: `${BADGE_BTN_PREFIX}gametime` },
-					{ type: 2, style: 2, label: '⚡ Active Dev Badge', custom_id: `${BADGE_BTN_PREFIX}activedev` },
+					{ type: 2, style: 2, label: 'Bravery', emoji: { name: '💜' }, custom_id: `${BADGE_BTN_PREFIX}hs:1` },
+					{ type: 2, style: 2, label: 'Brilliance', emoji: { name: '❤️' }, custom_id: `${BADGE_BTN_PREFIX}hs:2` },
+					{ type: 2, style: 2, label: 'Balance', emoji: { name: '💚' }, custom_id: `${BADGE_BTN_PREFIX}hs:3` },
+					{ type: 2, style: 4, label: 'Leave HS', emoji: buttonEmoji('exit'), custom_id: `${BADGE_BTN_PREFIX}hs:0` },
+					{ type: 2, style: 2, label: 'Active Dev', emoji: buttonEmoji('owner'), custom_id: `${BADGE_BTN_PREFIX}activedev` },
 				],
 			},
 		],
-		footer: `-# 🏆 Every Badge Has Its Own Button  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('badge')} Live DM Progress Active  ·  Developed by **@Aizen**`,
 	});
 }
 
@@ -3788,28 +3926,41 @@ function buildLinkChannelPanel(): ReplyPayload {
 }
 
 function buildStoreChannelPanel(prefix: string): ReplyPayload {
-	const base = buildBuyPanelPayload(prefix);
-	const embedDesc = base.embeds?.[0]?.description || 'Choose your **Kyoka Quest** plan below:';
 	return buildV2ContainerPanel({
 		accentColor: 0x5865f2,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**💎 KYOKA QUEST STORE & KEYS**`,
-			`-# Instant activation via Free 24h Gate, Wallet Balance, or LTC Auto-Check`,
+			`**${inlineEmoji('store')} KYOKAQUESTER — STORE**`,
+			`-# Developed by **@Aizen**  ·  Instant Ticket Checkout & DM Key Delivery`,
 		].join('\n'),
-		sections: [embedDesc],
+		sections: [
+			[
+				`${inlineEmoji('claim')} **Free Access (24h)** — Keep status tag to get 24hrs access`,
+				`${inlineEmoji('fire')} **7 Days — $0.30** — Opens private LTC ticket -> verified -> Key in DM`,
+				`${inlineEmoji('crown')} **1 Month — $0.50** — Opens private LTC ticket -> verified -> 30-day Key in DM`,
+				`${inlineEmoji('key')} **Redeem Key** — Already have a key? Redeem & stack days! (\`${prefix}redeem\`)`,
+			].join('\n'),
+		],
 		actionRows: [
-			...(base.components || []),
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 2, label: '🔑 Redeem Key (+Stack Days)', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
-					{ type: 2, style: 2, label: '💳 Deposit Wallet', custom_id: `${PANEL_BTN_PREFIX}deposit` },
-					{ type: 2, style: 2, label: '💰 My Balance', custom_id: `${PANEL_BTN_PREFIX}balance` },
+					{ type: 2, style: 3, label: 'Free Access', emoji: buttonEmoji('claim'), custom_id: `${BUY_BTN_PREFIX}free` },
+					{ type: 2, style: 1, label: '7 Days ($0.30)', emoji: buttonEmoji('ticket'), custom_id: `${BUY_BTN_PREFIX}prem_7d` },
+					{ type: 2, style: 1, label: '1m ($0.50)', emoji: buttonEmoji('crown'), custom_id: `${BUY_BTN_PREFIX}prem_30d` },
+					{ type: 2, style: 2, label: 'Redeem Key', emoji: buttonEmoji('key'), custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: 'Deposit Wallet', emoji: buttonEmoji('wallet'), custom_id: `${PANEL_BTN_PREFIX}deposit` },
+					{ type: 2, style: 2, label: 'My Balance', emoji: buttonEmoji('ltc'), custom_id: `${PANEL_BTN_PREFIX}balance` },
 				],
 			},
 		],
-		footer: `-# ✨ Stackable Keys  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('ticket')} Private Ticket Checkout & Stackable Keys  ·  Developed by **@Aizen**`,
 	});
 }
 
@@ -3937,6 +4088,35 @@ async function handlePanel(
 				},
 			],
 		});
+		return;
+	}
+	if (subAction === 'quest_history') {
+		const recent = context.db.getRecentQuests(12);
+		const lines =
+			recent.length > 0
+				? recent
+						.map((q) => {
+							const icon =
+								q.status === 'completed'
+									? '✅'
+									: q.status === 'failed'
+										? '❌'
+										: q.status === 'in_progress'
+											? '⏳'
+											: '📌';
+							return `${icon} **${q.quest_name}** (\`${q.app_name}\`) — \`${q.status}\``;
+						})
+						.join('\n')
+				: '_No quest history recorded yet. Click **Quests (1x)** or **Scan & Rewards** to begin!_';
+		await res.reply(
+			buildV2ContainerPanel({
+				ephemeral: true,
+				accentColor: 0x57f287,
+				header: `**${inlineEmoji('history')} QUEST COMPLETION HISTORY**\n-# Last ${recent.length} quest(s) recorded in database`,
+				sections: [lines],
+				footer: `-# ${inlineEmoji('quest')} Kyokaquester  ·  Developed by **@Aizen**`,
+			}),
+		);
 		return;
 	}
 	if (subAction === 'check_badges') {
@@ -4779,6 +4959,18 @@ async function handleResellerPanel(
 		: existing?.price7dUsd ?? 0.3;
 	const freeTag = String(inv.args.free_tag || existing?.freeTag || context.db.getStatusGate().requiredText || 'gg.kyoka').trim();
 	const ltcAddress = String(inv.args.ltc_address || existing?.ltcAddress || context.db.getLtcAddress()).trim();
+	const botName = String(inv.args.bot_name || existing?.botName || 'Kyokaquester Store').trim();
+	const mediaUrl = String(inv.args.media_url || existing?.mediaUrl || getPublicAssetUrl('kyoka-banner.jpg')).trim();
+
+	let serverName = existing?.serverName || (guildId === 'global' ? 'Official Store' : `Server ${guildId}`);
+	if (guildId !== 'global' && client?.api?.guilds?.get) {
+		try {
+			const g = await client.api.guilds.get(guildId);
+			if (g?.name) serverName = String(g.name);
+		} catch {
+			// keep fallback serverName
+		}
+	}
 
 	context.db.setResellerConfig({
 		guildId,
@@ -4787,38 +4979,41 @@ async function handleResellerPanel(
 		price7dUsd: price7d,
 		freeTag,
 		ltcAddress,
+		botName,
+		mediaUrl,
+		serverName,
 		updatedAt: new Date().toISOString(),
 	});
 	await context.db.flushPostgres();
 
-	const prefix = context.db.getPrefix();
 	const panelPayload: ReplyPayload = buildV2ContainerPanel({
 		accentColor: 0xe67e22,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		bannerUrl: /^https?:\/\//i.test(mediaUrl) ? mediaUrl : getPublicAssetUrl('kyoka-banner.jpg'),
 		header: [
-			`**🏪 KYOKA QUEST — OFFICIAL SERVER STORE**`,
-			`-# Choose your plan below — replies are private (only you see them)`,
+			`**${inlineEmoji('reseller')} ${botName.toUpperCase()}**`,
+			`-# Server: **${serverName}**  ·  Replies & Tickets are private!`,
 		].join('\n'),
 		sections: [
 			[
-				`🎁 **Free Access (24h)** — Keep \`${freeTag}\` in Status/Bio *(1 quest at a time)*`,
-				`⚡ **7 Days Premium** — \`$${price7d.toFixed(2)}\` *(All Quests + RPC + 24/7 VC)*`,
-				`👑 **1 Month Premium** — \`$${price1m.toFixed(2)}\` *(All Quests + RPC + 24/7 VC)*`,
-				`🪙 **LTC Payout:** \`${ltcAddress || 'Ask server reseller'}\``,
+				`${inlineEmoji('claim')} **Free 24hrs** — Keep \`${freeTag}\` in Status/Bio *(1 quest at a time)*`,
+				`${inlineEmoji('fire')} **7 Days** — \`$${price7d.toFixed(2)}\` *(Opens private ticket w/ Reseller LTC)*`,
+				`${inlineEmoji('crown')} **30 Days** — \`$${price1m.toFixed(2)}\` *(Opens private ticket w/ Reseller LTC)*`,
+				`${inlineEmoji('ltc')} **Reseller LTC:** \`${ltcAddress || 'Ask server reseller'}\``,
 			].join('\n'),
 		],
 		actionRows: [
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 3, label: `🎁 Free (${freeTag})`, custom_id: `${BUY_BTN_PREFIX}free` },
-					{ type: 2, style: 1, label: `⚡ 7 Days ($${price7d.toFixed(2)})`, custom_id: `${BUY_BTN_PREFIX}prem_7d` },
-					{ type: 2, style: 1, label: `👑 1 Month ($${price1m.toFixed(2)})`, custom_id: `${BUY_BTN_PREFIX}prem_30d` },
-					{ type: 2, style: 2, label: '🔑 Redeem Key', custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
+					{ type: 2, style: 3, label: `Free 24hrs (${freeTag})`, emoji: buttonEmoji('claim'), custom_id: `${BUY_BTN_PREFIX}free` },
+					{ type: 2, style: 1, label: `7 Days ($${price7d.toFixed(2)})`, emoji: buttonEmoji('ticket'), custom_id: `${BUY_BTN_PREFIX}prem_7d` },
+					{ type: 2, style: 1, label: `30 Days ($${price1m.toFixed(2)})`, emoji: buttonEmoji('crown'), custom_id: `${BUY_BTN_PREFIX}prem_30d` },
+					{ type: 2, style: 2, label: 'Redeem Key', emoji: buttonEmoji('key'), custom_id: `${PANEL_BTN_PREFIX}open_redeem` },
 				],
 			},
 		],
-		footer: `-# ⚡ Auto-Check LTC & Stackable Keys  ·  Developed By **Kyoka**`,
+		footer: `-# ${inlineEmoji('ticket')} Server-Specific Reseller Store  ·  Developed by **@Aizen**`,
 	});
 
 	const targetChan = extractDiscordId(inv.args.channel) || inv.channelId;
@@ -4833,6 +5028,270 @@ async function handleResellerPanel(
 		return;
 	}
 	await res.reply(panelPayload);
+}
+
+async function handleTicket(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	const prefix = context.db.getPrefix();
+	const rawAction = String(inv.args.action || 'open').trim().toLowerCase();
+
+	if (rawAction.startsWith('approve:')) {
+		const parts = rawAction.split(':');
+		const buyerId = parts[1] || '';
+		const tag = parts[2] === '30d' ? '30d' : '7d';
+		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
+		const isAuthorized =
+			isBotAdmin(inv.caller.id, context) ||
+			(resellerCfg && resellerCfg.ownerId === inv.caller.id) ||
+			context.db.isReseller(inv.caller.id);
+		if (!isAuthorized) {
+			await res.reply({
+				ephemeral: true,
+				content: '👑 Only **Bot Owner**, **Bot Admins**, or the **Server Reseller** can approve & send keys.',
+			});
+			return;
+		}
+		if (inv.source === 'button' || inv.source === 'slash') {
+			await res.defer(true);
+		}
+		const planKey = tag === '30d' ? 'premium_30d' : 'premium_7d';
+		const key = context.db.createLicenseKey({
+			plan: planKey,
+			createdBy: inv.caller.id,
+			txRef: `ticket-approved:${inv.caller.id}:${Date.now()}`,
+		});
+		context.db.updateTicket(inv.channelId, {
+			status: 'paid',
+			keyCode: key.key_code,
+		});
+		let dmed = false;
+		if (buyerId && client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+			try {
+				const dm = await client.api.users.createDM(buyerId);
+				if (dm?.id) {
+					await client.api.channels.createMessage(dm.id, {
+						content:
+							`🎉 **Payment Approved by <@${inv.caller.id}>!**\n` +
+							`🔑 **Tap/Copy your 1-time ${PLAN_PRICING[planKey].label} Key:**\n\`\`\`\n${key.key_code}\n\`\`\`\n` +
+							`Redeem it with \`/redeem key:${key.key_code}\` or click **Redeem Key** on the Store panel!`,
+					});
+					dmed = true;
+				}
+			} catch {
+				dmed = false;
+			}
+		}
+		await res.reply({
+			ephemeral: true,
+			content:
+				`✅ **Approved!** Generated key \`${key.key_code}\` for <@${buyerId || inv.caller.id}>.\n` +
+				(dmed ? '📬 Key delivered to buyer DMs!' : '⚠️ Buyer DMs are closed — share the key with them in this ticket.'),
+		});
+		return;
+	}
+
+	if (rawAction === 'close') {
+		const ticket = context.db.getTicket(inv.channelId);
+		const isAuthorized =
+			isBotAdmin(inv.caller.id, context) ||
+			context.db.isReseller(inv.caller.id) ||
+			(ticket && ticket.userId === inv.caller.id);
+		if (!ticket && !isBotAdmin(inv.caller.id, context)) {
+			await res.reply({
+				ephemeral: true,
+				content: '❌ Run `/ticket close` inside a ticket thread.',
+			});
+			return;
+		}
+		if (!isAuthorized) {
+			await res.reply({
+				ephemeral: true,
+				content: '🔒 Only the ticket owner, Reseller, or Bot Admin can close this ticket.',
+			});
+			return;
+		}
+		if (ticket) {
+			context.db.updateTicket(ticket.ticketId, { status: 'closed' });
+		}
+		await res.reply({
+			ephemeral: false,
+			content: `🔒 Ticket closed by <@${inv.caller.id}>. Archiving thread...`,
+		});
+		if (client?.rest?.patch && inv.channelId) {
+			await client.rest
+				.patch(`/channels/${inv.channelId}`, {
+					body: { archived: true, locked: true },
+				})
+				.catch(() => {});
+		}
+		return;
+	}
+
+	if (rawAction === 'add') {
+		const targetId = extractDiscordId(inv.args.user);
+		if (!targetId) {
+			await res.reply({ ephemeral: true, content: 'Usage: `/ticket add user:@member`' });
+			return;
+		}
+		if (client?.rest?.put && inv.channelId) {
+			await client.rest
+				.put(`/channels/${inv.channelId}/thread-members/${targetId}`)
+				.catch(() => {});
+		}
+		await res.reply({
+			ephemeral: true,
+			content: `✅ Added <@${targetId}> to this ticket.`,
+		});
+		return;
+	}
+
+	if (rawAction === 'list') {
+		if (!isBotAdmin(inv.caller.id, context) && !context.db.isReseller(inv.caller.id)) {
+			await res.reply({ ephemeral: true, content: '🔒 Admin / Reseller only.' });
+			return;
+		}
+		const open = context.db.getOpenTickets(inv.guildId || undefined);
+		const lines =
+			open.length > 0
+				? open
+						.slice(0, 15)
+						.map(
+							(t) =>
+								`• <#${t.channelId}> — <@${t.userId}> (\`${t.plan}\` • \`$${t.priceUsd.toFixed(2)}\` • \`${t.status}\`)`,
+						)
+						.join('\n')
+				: '_No open tickets right now._';
+		await res.reply({
+			ephemeral: true,
+			embeds: [
+				{
+					title: `${inlineEmoji('ticket')} Open Tickets (${open.length})`,
+					color: 0xf1c40f,
+					description: lines,
+				},
+			],
+		});
+		return;
+	}
+
+	if (rawAction === 'panel') {
+		if (!isBotAdmin(inv.caller.id, context) && !context.db.isReseller(inv.caller.id)) {
+			await res.reply({ ephemeral: true, content: '🔒 Admin / Reseller only.' });
+			return;
+		}
+		await res.reply(
+			buildV2ContainerPanel({
+				accentColor: 0xf1c40f,
+				thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+				header: `**${inlineEmoji('ticket')} KYOKAQUESTER — TICKET SUPPORT & CHECKOUT**\n-# Click a button below to open a Private Ticket`,
+				sections: [
+					`Need **7 Days**, **1 Month**, or **Support**? Click below to open a private ticket thread with instant LTC checkout & DM key delivery.`,
+				],
+				actionRows: [
+					{
+						type: 1,
+						components: [
+							{ type: 2, style: 1, label: '7 Days Ticket', emoji: buttonEmoji('ticket'), custom_id: `${BUY_BTN_PREFIX}prem_7d` },
+							{ type: 2, style: 3, label: '1 Month Ticket', emoji: buttonEmoji('crown'), custom_id: `${BUY_BTN_PREFIX}prem_30d` },
+							{ type: 2, style: 2, label: 'Support Ticket', emoji: buttonEmoji('dm'), custom_id: `${TICKET_BTN_PREFIX}open_support` },
+						],
+					},
+				],
+				footer: `-# ${inlineEmoji('ticket')} Private Thread Tickets  ·  Developed by **@Aizen**`,
+			}),
+		);
+		return;
+	}
+
+	// Default: open a ticket (7d, 30d, or support)
+	const planArg = String(inv.args.plan || rawAction || 'support').toLowerCase();
+	if (planArg === '7d' || planArg === 'prem_7d') {
+		await handleBuy({ ...inv, args: { action: 'prem_7d' } }, res, context, client);
+		return;
+	}
+	if (planArg === '30d' || planArg === '1m' || planArg === 'prem_30d') {
+		await handleBuy({ ...inv, args: { action: 'prem_30d' } }, res, context, client);
+		return;
+	}
+
+	// Support ticket
+	if (inv.source === 'slash' || inv.source === 'button') {
+		await res.defer(true);
+	}
+	if (!inv.inDm && inv.channelId && client?.rest?.post) {
+		try {
+			const cleanUser = (inv.caller.username || 'user')
+				.toLowerCase()
+				.replace(/[^a-z0-9_-]/g, '')
+				.slice(0, 20) || 'user';
+			const thread = (await client.rest.post(`/channels/${inv.channelId}/threads`, {
+				body: {
+					name: `support-${cleanUser}`,
+					type: 12,
+					auto_archive_duration: 1440,
+					invitable: false,
+				},
+			})) as any;
+			if (thread?.id) {
+				const tid = String(thread.id);
+				await client.rest.put(`/channels/${tid}/thread-members/${inv.caller.id}`).catch(() => {});
+				if (context.ownerId) {
+					await client.rest.put(`/channels/${tid}/thread-members/${context.ownerId}`).catch(() => {});
+				}
+				await client.api.channels.createMessage(tid, {
+					embeds: [
+						{
+							title: `${inlineEmoji('ticket')} Support Ticket — <@${inv.caller.id}>`,
+							color: 0x5865f2,
+							description: `Describe your issue below! Staff / Owner will reply here.\nUse \`${prefix}ticket close\` or click **Close Ticket** when done.`,
+						},
+					],
+					components: [
+						{
+							type: 1,
+							components: [
+								{
+									type: 2,
+									style: 4,
+									label: 'Close Ticket',
+									emoji: buttonEmoji('exit'),
+									custom_id: `${TICKET_BTN_PREFIX}close`,
+								},
+							],
+						},
+					],
+				});
+				context.db.saveTicket({
+					ticketId: `tkt_${Date.now()}_${inv.caller.id.slice(-4)}`,
+					channelId: tid,
+					guildId: inv.guildId || 'global',
+					userId: inv.caller.id,
+					plan: 'support',
+					priceUsd: 0,
+					ltcAddress: '',
+					resellerId: null,
+					status: 'open',
+					createdAt: new Date().toISOString(),
+					updatedAt: new Date().toISOString(),
+				});
+				await res.reply({
+					ephemeral: true,
+					content: `${inlineEmoji('ticket')} **Support Ticket Opened:** <#${tid}>`,
+				});
+				return;
+			}
+		} catch {
+			// Fall back to ephemeral message
+		}
+	}
+	await res.reply({
+		ephemeral: true,
+		content: `${inlineEmoji('ticket')} Run \`/ticket open\` inside a server channel to create a private ticket thread, or click **Talk to Creator (DM)** in \`/help\`!`,
+	});
 }
 
 function getPublicAssetUrl(filename: string): string {
@@ -5028,7 +5487,7 @@ async function handleBadgeMax(
 	if (action === 'open_custom' && res.showModal) {
 		await res.showModal({
 			custom_id: MODAL_ID_BADGE_GAMES,
-			title: 'Select Custom Number of Games',
+			title: 'Games Tried — Select Target',
 			components: [
 				{
 					type: 1,
@@ -5036,10 +5495,62 @@ async function handleBadgeMax(
 						{
 							type: 4,
 							custom_id: 'games',
-							label: `Number of Games (Free cap: ${cfg.freeGamesLimit}/day, Max: 1500)`,
+							label: isPremiumOrAdmin
+								? 'Games Tried (Premium: 300-500/day, Max: 1500)'
+								: `Games Tried (Free: 60-${cfg.freeGamesLimit}/day)`,
 							style: 1,
 							required: true,
-							placeholder: 'e.g. 100, 250, 500, 1000',
+							placeholder: isPremiumOrAdmin ? 'e.g. 300, 500, 1000' : `e.g. 60, ${cfg.freeGamesLimit}`,
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (action === 'open_hrs' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_BADGE_HRS,
+			title: 'Hours Played — Select Hours',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'hours',
+							label: isPremiumOrAdmin
+								? 'Hours Played (Premium: 200-400 hrs/day)'
+								: 'Hours Played (Free: 50-100 hrs/day)',
+							style: 1,
+							required: true,
+							placeholder: isPremiumOrAdmin ? 'e.g. 200, 300, 400' : 'e.g. 50, 75, 100',
+						},
+					],
+				},
+			],
+		});
+		return;
+	}
+
+	if (action === 'open_streamer' && res.showModal) {
+		await res.showModal({
+			custom_id: MODAL_ID_BADGE_STREAM,
+			title: 'Streamer Badge — Select Hours',
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: 'hours',
+							label: isPremiumOrAdmin
+								? 'Streamer Hours (Premium: 80-100 hrs)'
+								: 'Streamer Hours (Free: 20-30 hrs)',
+							style: 1,
+							required: true,
+							placeholder: isPremiumOrAdmin ? 'e.g. 80, 100' : 'e.g. 20, 30',
 						},
 					],
 				},
@@ -5132,6 +5643,17 @@ async function handleBadgeMax(
 
 	if (action === 'streamer' || action === 'gametime') {
 		const isStreamer = action === 'streamer';
+		const maxHours = isStreamer
+			? isPremiumOrAdmin
+				? 100
+				: 30
+			: isPremiumOrAdmin
+				? 400
+				: 100;
+		const defaultHours = isStreamer ? (isPremiumOrAdmin ? 80 : 20) : isPremiumOrAdmin ? 200 : 50;
+		const requestedHours = Number(inv.args.hours || defaultHours);
+		const targetHours = Math.max(1, Math.min(maxHours, Math.floor(requestedHours)));
+
 		const rpcCfg: RpcConfig = {
 			...defaultRpcConfig(),
 			enabled: true,
@@ -5139,26 +5661,56 @@ async function handleBadgeMax(
 			target: 'user',
 			status: 'online',
 			name: isStreamer ? 'Twitch' : 'League of Legends',
-			details: isStreamer ? '📺 Streaming Live — Badge Builder' : '🕹️ Dedicated Game Time',
-			state: isStreamer ? 'Streamer Tier Grinding' : 'Hours Played Collector',
+			details: isStreamer
+				? `📺 Streamer Badge (${targetHours}h target)`
+				: `⏱️ Hours Played (${targetHours}h target)`,
+			state: isStreamer ? 'Live Stream Progress' : 'Hours Played Progress',
 			url: isStreamer ? 'https://www.twitch.tv/discord' : undefined,
 			applicationId: isStreamer ? undefined : '356875570916753438',
-			startTimestamp: Date.now(),
+			startTimestamp: Date.now() - targetHours * 3600_000,
 		};
 		context.db.setUserRpcConfig(inv.caller.id, rpcCfg);
 		await context.applyRpc(rpcCfg, inv.caller.id);
 		context.db.addActivityLog({
 			userId: inv.caller.id,
 			username: inv.caller.username,
-			action: isStreamer ? 'Streamer Badge RPC' : 'Game Time Badge RPC',
+			action: isStreamer ? 'Streamer Badge' : 'Hours Played',
 			status: 'ok',
-			detail: 'Activated live on profile',
+			detail: `Target ${targetHours}h (${plan.toUpperCase()})`,
 		});
+
+		// Send live DM progress without exposing internal mechanics
+		try {
+			if (client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+				const dm = await client.api.users.createDM(inv.caller.id);
+				if (dm?.id) {
+					await client.api.channels.createMessage(dm.id, {
+						embeds: [
+							{
+								title: isStreamer
+									? '📺 Streamer Badge — Live Progress'
+									: '⏱️ Hours Played — Live Progress',
+								color: 0x57f287,
+								description:
+									`✅ **Started for <@${inv.caller.id}>**\n` +
+									`• **Target:** \`${targetHours} hours\` *(Plan limit: \`${maxHours} hrs\`)*\n` +
+									`• **Status:** \`Running live on your profile\`\n` +
+									`• **Progress:** \`[██░░░░░░░░] Active — tracking automatically\``,
+								footer: { text: 'Kyokaquester Badge Engine • Developed by @Aizen' },
+							},
+						],
+					});
+				}
+			}
+		} catch {
+			// Ignore DM disabled error
+		}
+
 		await res.updateOrReply({
 			ephemeral: true,
 			content: isStreamer
-				? `📺 **Streamer Badge Mode Activated!** Live Twitch streaming presence is now running on your profile.`
-				: `🕹️ **Dedicated Game Time Mode Activated!** Long-session Game Time presence is now running on your profile.`,
+				? `📺 **Streamer Badge Activated!** Target: \`${targetHours} hrs\` *(Limit: \`${maxHours} hrs\`)* — live progress sent to your **DMs**!`
+				: `⏱️ **Hours Played Activated!** Target: \`${targetHours} hrs\` *(Limit: \`${maxHours} hrs\`)* — live progress sent to your **DMs**!`,
 		});
 		return;
 	}
@@ -6065,6 +6617,9 @@ export async function dispatchCommand(
 		case 'resellerpannel':
 			await handleResellerPanel(inv, res, context, client);
 			return;
+		case 'ticket':
+			await handleTicket(inv, res, context, client);
+			return;
 		case 'ltc':
 			await handleLtc(inv, res, context);
 			return;
@@ -6280,6 +6835,9 @@ export async function handleInteraction(
 		} else if (cid.startsWith(PANEL_BTN_PREFIX)) {
 			commandName = 'panel';
 			args.action = cid.slice(PANEL_BTN_PREFIX.length);
+		} else if (cid.startsWith(TICKET_BTN_PREFIX)) {
+			commandName = 'ticket';
+			args.action = cid.slice(TICKET_BTN_PREFIX.length);
 		} else if (cid.startsWith(MENU_CUSTOM_ID_PREFIX)) {
 			const parts = cid.slice(MENU_CUSTOM_ID_PREFIX.length).split(':');
 			commandName = parts[0] || 'help';
@@ -6341,6 +6899,14 @@ export async function handleInteraction(
 		} else if (modalCid === MODAL_ID_BADGE_GAMES) {
 			commandName = 'badgemax';
 			args.games = Math.max(1, Math.min(1500, parseInt(fields.games || '100', 10) || 100));
+		} else if (modalCid === MODAL_ID_BADGE_HRS) {
+			commandName = 'badgemax';
+			args.action = 'gametime';
+			args.hours = Math.max(1, Math.min(400, parseInt(fields.hours || '50', 10) || 50));
+		} else if (modalCid === MODAL_ID_BADGE_STREAM) {
+			commandName = 'badgemax';
+			args.action = 'streamer';
+			args.hours = Math.max(1, Math.min(100, parseInt(fields.hours || '20', 10) || 20));
 		} else {
 			return;
 		}

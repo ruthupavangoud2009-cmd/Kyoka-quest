@@ -10,6 +10,7 @@ import {
 	registerSlashCommands,
 } from './src/commands';
 import { type KeepOnlineConfig, KyokaDatabase } from './src/database';
+import { syncApplicationEmojis } from './src/emojis';
 import {
 	PRIVILEGED_INTENT_BITS,
 	REQUIRED_KYOKA_QUEST_INTENTS,
@@ -542,6 +543,7 @@ async function main() {
 						(data as any).application?.id || account.userId,
 					);
 					try {
+						await syncApplicationEmojis(client.rest, resolvedAppId);
 						runtime.registeredCommands = await registerSlashCommands(
 							client,
 							resolvedAppId,

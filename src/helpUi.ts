@@ -1,3 +1,4 @@
+import { buttonEmoji, inlineEmoji } from './emojis';
 import { RPC_PRESETS, type RpcConfig, describeRpcConfig } from './rpc';
 import type { ServerRuntimeStatus } from './server';
 
@@ -11,7 +12,9 @@ export const RPC_BTN_PREFIX = 'kyoka_rpc:';
 
 export type CommandCategory =
 	| 'Quests & Rewards'
+	| 'Badges & Maxxer'
 	| 'RPC & Presence'
+	| 'Resellers & Tickets'
 	| 'Store & Crypto'
 	| 'Account & Tokens'
 	| 'Utility & Status'
@@ -331,7 +334,7 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 	},
 	{
 		name: 'badges',
-		category: 'Utility & Status',
+		category: 'Badges & Maxxer',
 		usage: '/badges [user]',
 		prefixUsage: '{prefix}badges [@user]',
 		summary: 'Inspect Discord profile badges (Staff, HypeSquad, Bug Hunter, Early, Active Dev) & Plan',
@@ -381,13 +384,23 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 	},
 	{
 		name: 'resellerpannel',
-		category: 'Store & Crypto',
-		usage: '/resellerpannel [1m] [7days] [freeaccess24] [ltc] [channel]',
+		category: 'Resellers & Tickets',
+		usage: '/resellerpannel [1m] [7days] [freeaccess24] [ltc] [bot_name] [media_url] [channel]',
 		prefixUsage: '{prefix}resellerpannel 1m:0.5$ 7days:0.3$ freeaccess24:.gg/tag ltc:addy',
-		summary: 'Owner & Reseller: deploy a custom-priced Store Panel w/ custom LTC & Free tag',
+		summary: 'Owner & Reseller: deploy a custom-priced Store Panel w/ custom Bot Name, Media, LTC & Tickets',
 		details:
-			'Creates a server-branded store panel with custom 1-Month / 7-Day prices, Free status tag, and custom LTC address + TXID verification.',
+			'Creates a server-branded store panel with custom Bot Name, Media Banner, 1-Month / 7-Day prices, Free status tag, and private LTC Ticket checkout.',
 		ownerOnly: true,
+	},
+	{
+		name: 'ticket',
+		category: 'Resellers & Tickets',
+		usage: '/ticket <open|close|add|list|panel> [plan|user]',
+		prefixUsage: '{prefix}ticket <open|close|add|list|panel>',
+		summary: 'Private LTC Checkout & Support Tickets (auto-opens on 7d/30d Store clicks)',
+		details:
+			'Creates private ticket threads for 7-Day / 30-Day LTC payments or support, supports adding users, manual approval, TXID verification, and DM key delivery.',
+		ownerOnly: false,
 	},
 	{
 		name: 'ltc',
@@ -411,7 +424,7 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 	},
 	{
 		name: 'botinfo',
-		category: 'Quests & Status',
+		category: 'Utility & Status',
 		usage: '/botinfo',
 		prefixUsage: '{prefix}botinfo',
 		summary: 'Show premium Box UI bot profile, avatar, banner, DB & live stats',
@@ -420,12 +433,12 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 	},
 	{
 		name: 'badgemax',
-		category: 'RPC & 24/7 VC',
+		category: 'Badges & Maxxer',
 		usage: '/badgemax [batch] [hypesquad]',
-		prefixUsage: '{prefix}badgemax [100|500|1000|bravery|brilliance|balance]',
-		summary: 'BadgeMaxxer: Game Collector batches (100 Free / 500 / 1000) & HypeSquad',
+		prefixUsage: '{prefix}badgemax [100|500|1000|hrs|streamer|bravery|brilliance|balance]',
+		summary: 'BadgeMaxxer: Hrs Played, Streamer Badge, Games Tried (60-500+) & HypeSquad',
 		details:
-			'Cycles Discord detectable games to unlock Game Collector badges (100 games Free, 500/1000 batches) or switches HypeSquad House.',
+			'Unlocks Played-Games, Hours Played, Streamer Badge, and HypeSquad House with live DM progress tracking.',
 	},
 	{
 		name: 'setbadgelimit',
@@ -472,58 +485,74 @@ export const HELP_MODULES: Record<string, ModuleMeta> = {
 	overview: {
 		key: 'overview',
 		category: 'Overview',
-		label: 'Overview Hub',
+		label: '1. Help Home',
 		emoji: '🧭',
-		color: 0x5865f2,
-		tagline: 'Quick-Start Guide, Live Telemetry & Full Module Directory',
+		color: 0x8b5cf6,
+		tagline: 'Kyokaquester Guide, Quick-Start & All Boards',
 	},
 	quests: {
 		key: 'quests',
 		category: 'Quests & Rewards',
-		label: 'Quests & Rewards',
+		label: '2. Quests Help Board',
 		emoji: '🎯',
 		color: 0x57f287,
-		tagline: 'Unlimited Quest Discovery, Execution, Rewards & Live Timers',
+		tagline: 'Auto Quests, History, Rewards & Live Countdown Timers',
+	},
+	badges: {
+		key: 'badges',
+		category: 'Badges & Maxxer',
+		label: '3. Badge Help Board',
+		emoji: '🏅',
+		color: 0xeb459e,
+		tagline: 'Hrs Played, Streamer Badge, Games Tried & HypeSquad',
 	},
 	rpc: {
 		key: 'rpc',
 		category: 'RPC & Presence',
-		label: 'RPC & VC Studio',
+		label: '4. RPC & VC Help Board',
 		emoji: '🎮',
 		color: 0x9b59b6,
-		tagline: 'GTA6, Minecraft, Spotify, Twitch RPC & 24/7 VC Live Stream',
+		tagline: 'GTA6, Minecraft, Terraria, Custom RPC & 24/7 VC Stream',
+	},
+	resellers: {
+		key: 'resellers',
+		category: 'Resellers & Tickets',
+		label: '5. Resellers & Tickets Board',
+		emoji: '🏪',
+		color: 0xe67e22,
+		tagline: 'Custom Server Store, Reseller Panel & Private LTC Tickets',
 	},
 	buy: {
 		key: 'buy',
 		category: 'Store & Crypto',
-		label: 'Store & Crypto',
+		label: '6. Store & Crypto',
 		emoji: '💎',
-		color: 0xe67e22,
-		tagline: 'Free (Status/Invite), Premium LTC ($0.50/$0.80), /deposit & /balance',
+		color: 0x5865f2,
+		tagline: 'Free 24h Gate, 7D/30D Keys, Deposit & LTC Auto-Check',
 	},
 	account: {
 		key: 'account',
 		category: 'Account & Tokens',
-		label: 'Account & Tokens',
+		label: '7. Account & Tokens',
 		emoji: '🔐',
 		color: 0x1abc9c,
-		tagline: 'Encrypted User Session Storage & Zero-Token Privacy Controls',
+		tagline: 'Encrypted User Session Storage & Zero-Token Privacy',
 	},
 	utility: {
 		key: 'utility',
 		category: 'Utility & Status',
-		label: 'Utility & Stats',
+		label: '8. Utility & Stats',
 		emoji: '📊',
 		color: 0x3498db,
-		tagline: 'Diagnostics, Persisted SQLite Stats, & Help Explorer',
+		tagline: 'Ping, Diagnostics, BotInfo & Full Command Directory',
 	},
 	owner: {
 		key: 'owner',
 		category: 'Owner Only',
-		label: 'Owner Controls',
+		label: '9. Owner / Botadmin',
 		emoji: '👑',
 		color: 0xf1c40f,
-		tagline: 'Admin Prefix, Interval, Blacklists, Bans, Multi-Account Sweeps',
+		tagline: 'Prefix, Panels, Resellers, Blacklists, Bans & Logs',
 	},
 };
 
@@ -535,8 +564,13 @@ export function normalizeHelpTabKey(raw: string | undefined): string {
 		menu: 'overview',
 		quest: 'quests',
 		rewards: 'quests',
+		badge: 'badges',
+		badgemax: 'badges',
 		presence: 'rpc',
 		status: 'rpc',
+		reseller: 'resellers',
+		ticket: 'resellers',
+		tickets: 'resellers',
 		tokens: 'account',
 		token: 'account',
 		utils: 'utility',
@@ -547,6 +581,8 @@ export function normalizeHelpTabKey(raw: string | undefined): string {
 }
 
 export function buildModularHelpComponents(activeKey: string): any[] {
+	const ownerId = (process.env.OWNER_ID || '1505515188991033409').trim();
+	const supportUrl = (process.env.SUPPORT_SERVER_URL || 'https://discord.gg/kyoka').trim();
 	return [
 		{
 			type: 1,
@@ -554,10 +590,11 @@ export function buildModularHelpComponents(activeKey: string): any[] {
 				{
 					type: 3, // StringSelect
 					custom_id: HELP_SELECT_ID,
-					placeholder: 'Choose a Kyoka Quest module to explore...',
+					placeholder: '🏠 HOME — Click to open any Kyokaquester Help Board...',
 					options: Object.values(HELP_MODULES).map((m) => ({
-						label: `${m.emoji} ${m.label}`,
+						label: m.label,
 						value: m.key,
+						emoji: { name: m.emoji },
 						description: m.tagline.slice(0, 100),
 						default: m.key === activeKey,
 					})),
@@ -570,32 +607,70 @@ export function buildModularHelpComponents(activeKey: string): any[] {
 				{
 					type: 2,
 					style: activeKey === 'overview' ? 1 : 2,
-					label: 'Hub',
+					label: 'Help Home',
+					emoji: buttonEmoji('help'),
 					custom_id: `${HELP_TAB_PREFIX}overview`,
 				},
 				{
 					type: 2,
-					style: activeKey === 'quests' ? 1 : 2,
+					style: activeKey === 'quests' ? 1 : 3,
 					label: 'Quests',
+					emoji: buttonEmoji('quest'),
 					custom_id: `${HELP_TAB_PREFIX}quests`,
 				},
 				{
 					type: 2,
+					style: activeKey === 'badges' ? 1 : 2,
+					label: 'Badges',
+					emoji: buttonEmoji('badge'),
+					custom_id: `${HELP_TAB_PREFIX}badges`,
+				},
+				{
+					type: 2,
 					style: activeKey === 'rpc' ? 1 : 2,
-					label: 'RPC Studio',
+					label: 'RPC & VC',
+					emoji: buttonEmoji('rpc'),
 					custom_id: `${HELP_TAB_PREFIX}rpc`,
 				},
 				{
 					type: 2,
+					style: activeKey === 'resellers' ? 1 : 2,
+					label: 'Resellers',
+					emoji: buttonEmoji('reseller'),
+					custom_id: `${HELP_TAB_PREFIX}resellers`,
+				},
+			],
+		},
+		{
+			type: 1,
+			components: [
+				{
+					type: 2,
 					style: 3,
 					label: 'Scan Quests',
+					emoji: buttonEmoji('fire'),
 					custom_id: `${MENU_CUSTOM_ID_PREFIX}quests`,
 				},
 				{
 					type: 2,
-					style: 2,
+					style: 1,
 					label: 'Live Countdown',
+					emoji: buttonEmoji('timer'),
 					custom_id: `${MENU_CUSTOM_ID_PREFIX}countdown`,
+				},
+				{
+					type: 2,
+					style: 5,
+					label: 'Talk to Creator (DM)',
+					emoji: buttonEmoji('dm'),
+					url: `https://discord.com/users/${ownerId}`,
+				},
+				{
+					type: 2,
+					style: 5,
+					label: 'Join Server',
+					emoji: buttonEmoji('server'),
+					url: supportUrl,
 				},
 			],
 		},
@@ -647,48 +722,46 @@ export function buildModuleHelpEmbed(params: {
 
 	if (mod.key === 'overview') {
 		const p = params.prefix;
+		const base = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '')
+			.trim()
+			.replace(/\/+$/, '');
+		const bannerUrl =
+			(process.env.HELP_MEDIA_URL || '').trim() ||
+			(base
+				? `${base}/assets/kyoka-banner.jpg`
+				: 'https://raw.githubusercontent.com/ruthupavangoud2009-cmd/Kyoka-quest/main/assets/kyoka-banner.jpg');
+		const avatarUrl = base
+			? `${base}/assets/kyoka-avatar.jpg`
+			: 'https://raw.githubusercontent.com/ruthupavangoud2009-cmd/Kyoka-quest/main/assets/kyoka-avatar.jpg';
+
 		return {
-			title: `⚡ Kyoka Quest — Hub (${COMMAND_DOCS.length} Commands)`,
+			title: `${inlineEmoji('owner')} Kyokaquester — Help Home (${COMMAND_DOCS.length} Commands)`,
 			color: 0x8b5cf6,
+			thumbnail: { url: avatarUrl },
+			image: { url: bannerUrl },
 			description: [
-				`**🤖 KYOKA QUESTER**`,
-				`-# Hey there, here's everything I can do • Ping: **${params.pingMs ?? 1}ms** • Creator: <@1505515188991033409>`,
+				`**${inlineEmoji('crown')} KYOKAQUESTER** • *Developed by @Aizen* (<@1505515188991033409>)`,
+				`-# Ping: **${params.pingMs ?? 1}ms**  ·  Prefix: \`${p}\`  ·  Active Quests: **${activeRunning}**`,
 				``,
-				`🔗 **Token**`,
-				`\`/link\`  \`${p}link\` — Link your Discord user token *(AES-256 saved)*`,
-				`\`/unlink\`  \`${p}unlink\` — Remove your saved token`,
-				`\`/status\`  \`${p}status\` — Check token & connection status`,
+				`**HELP MENU**`,
+				`${inlineEmoji('star')} Easy to guide`,
+				`${inlineEmoji('quest')} Does ur quests for you`,
+				`${inlineEmoji('badge')} Gets you badges *(Hrs Played, Streamer, Games Tried)*`,
+				`${inlineEmoji('rpc')} RPC & 24/7 VC Live Stream`,
 				``,
-				`🎮 **Quests**`,
-				`\`/quests\`  \`${p}quests\` — View all your quests & live progress`,
-				`\`/run\`  \`${p}run\` — Complete 1 quest or all at once ✨ *Premium*`,
-				`\`/claim\`  \`${p}claim\` — Claim completed quest rewards`,
-				`\`/countdown\`  \`${p}countdown\` — Live quest completion timers`,
+				`**📋 Help Boards** *(select from the **HOME** dropdown below)*`,
+				`1️⃣ **Help Home** — Overview & Quick-Start`,
+				`2️⃣ **Quests Help Board** — \`/quests\`, \`/run\`, \`/claim\`, \`/countdown\``,
+				`3️⃣ **Badge Help Board** — \`/badgemax\`, \`/badges\`, Hrs Played, Streamer, HypeSquad`,
+				`4️⃣ **RPC & VC Help Board** — \`/rpc\`, \`/vc\`, \`/myacconline\`, GTA6, Minecraft`,
+				`5️⃣ **Resellers & Tickets Board** — \`/resellerpannel\`, \`/ticket\`, \`/buy\`, \`/redeem\``,
+				`6️⃣ **Owner / Botadmin** — \`/panel\`, \`/owner\`, \`/addreseller\`, \`/botlogs\``,
 				``,
-				`⚡ **RPC & 24/7 Voice**`,
-				`\`/rpc\`  \`${p}rpc\` — Set GTA6, Minecraft, Spotify, Twitch RPC`,
-				`\`/vc\`  \`${p}vc\` — Stay in Voice Channel 24/7 + Live Stream`,
-				`\`/badgemax\`  \`${p}badgemax\` — BadgeMaxxer (100 Free / 500 / 1000) & HypeSquad`,
-				`\`/myacconline\`  \`${p}myacconline 7days\` — Keep green online dot 24/7`,
-				`\`/ownerrpc\`  \`${p}ownerrpc\` — Flagship Kyoka Quester RPC *(owner)*`,
-				``,
-				`✨ **Store & Premium**`,
-				`\`/buy\`  \`${p}buy\` — Free 24h, Premium & LTC Auto-Check`,
-				`\`/redeem\`  \`${p}redeem\` — Redeem & stack license keys (+days)`,
-				`\`/resellerpannel\`  \`${p}resellerpannel\` — Custom Server Store *(reseller)*`,
-				``,
-				`🛠️ **Utility & Owner**`,
-				`\`/ping\`  \`${p}ping\` — Check bot latency & health`,
-				`\`/botinfo\`  \`${p}botinfo\` — Bot profile, avatar, banner & DB status`,
-				`\`/hca\`  \`${p}hca\` — Full list of all ${COMMAND_DOCS.length} commands`,
-				`\`/botlogs\`  \`${p}botlogs\` — Audit logs of user activity *(owner)*`,
-				`\`/panel\`  \`${p}panel all #chan\` — Deploy interactive Glass Box panels *(admin)*`,
-				``,
-				`-# 🌐 Active Quests: **${activeRunning}**  ·  Prefix: \`${p}\`  ·  [Add Bot](${inviteUrl})`,
-				`-# Developed By **Kyoka**`,
+				`**About Creator** • Click **Talk to Creator (DM)** or **Join Server** below!`,
+				`-# 🌐 [Invite Kyokaquester](${inviteUrl})  ·  Developed by **@Aizen**`,
 			].join('\n'),
 			footer: {
-				text: `Select any category from the dropdown below • Interval: ${params.intervalMinutes}m`,
+				text: `HOME • Click dropdown or colorful buttons below • Scan Interval: ${params.intervalMinutes}m`,
 			},
 		};
 	}

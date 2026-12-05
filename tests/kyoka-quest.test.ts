@@ -142,15 +142,15 @@ test('Kyoka Quest HTTP keep-alive server serves /health, /api/stats, and HTML da
 		assert.equal(htmlRes.status, 200);
 		const html = await htmlRes.text();
 		assert.ok(html.includes('Kyoka Quest'));
-		assert.ok(html.includes('All Slash &amp; Prefix Commands (45)'));
+		assert.ok(html.includes('All Slash &amp; Prefix Commands (46)'));
 		assert.ok(html.includes('Live Quest Countdown'));
 		assert.ok(html.includes('Persisted Quest History'));
 
 		const commandsRes = await fetch(`${baseUrl}/commands`);
 		assert.equal(commandsRes.status, 200);
 		const commandsJson = (await commandsRes.json()) as any;
-		assert.equal(commandsJson.total, 45);
-		assert.equal(commandsJson.commands.length, 45);
+		assert.equal(commandsJson.total, 46);
+		assert.equal(commandsJson.commands.length, 46);
 
 		// Private scripts must return 403 publicly, and 200 only with matching DASHBOARD_KEY
 		const publicRpcScriptRes = await fetch(`${baseUrl}/rpc-script`);
@@ -399,7 +399,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 	await db.init();
 
 	try {
-		assert.equal(KYOKA_SLASH_COMMANDS.length, 45);
+		assert.equal(KYOKA_SLASH_COMMANDS.length, 46);
 		for (const cmd of KYOKA_SLASH_COMMANDS) {
 			assert.ok(cmd.description.length <= 100, `Description too long for /${cmd.name}`);
 			let seenOptional = false;
@@ -489,13 +489,13 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		delete process.env.GUILD_ID;
 		const syncedGlobal = await registerSlashCommands(mockClient, 'app-123');
-		assert.equal(syncedGlobal.length, 45);
+		assert.equal(syncedGlobal.length, 46);
 		assert.equal(globalCalls.length, 1);
 
 		process.env.GUILD_ID = 'guild-777';
 		const syncedGuild = await registerSlashCommands(mockClient, 'app-123');
 		delete process.env.GUILD_ID;
-		assert.equal(syncedGuild.length, 45);
+		assert.equal(syncedGuild.length, 46);
 		assert.equal(guildCalls.length, 1);
 
 		const statusBioStore = new UserStatusBioStore();
@@ -599,7 +599,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		// Modular /help hub: Creator, Bot Ping, and all modules (no Stored Tokens)
 		await handleInteraction(mockClient, makeIx('help'), context);
 		const helpReply = replies.at(-1);
-		assert.ok(helpReply.payload.embeds[0].title.includes('Kyoka Quest — Hub'));
+		assert.ok(helpReply.payload.embeds[0].title.includes('Kyokaquester — Help Home'));
 		assert.ok(helpReply.payload.embeds[0].description.includes('1505515188991033409'));
 		assert.ok(helpReply.payload.embeds[0].description.includes('Ping:'));
 		assert.ok(!helpReply.payload.embeds[0].description.includes('Stored Tokens:'));
@@ -865,7 +865,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 					(m) =>
 						m.channelId === '999999999999999999' &&
 						m.payload.components?.[0]?.type === 17 &&
-						JSON.stringify(m.payload.components).includes('RICH PRESENCE (RPC) STUDIO'),
+						JSON.stringify(m.payload.components).includes('PANEL RPC'),
 				),
 		);
 
@@ -988,7 +988,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (45 Commands)'));
+		assert.ok(messagesCreated.at(-1).payload.embeds[0].title.includes('All Kyoka Quest Commands (46 Commands)'));
 
 		await handlePrefixMessage(
 			mockClient,
@@ -1254,6 +1254,79 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		assert.equal(resolvedTwitch.largeImageKey, 'twitch:rockstargames');
 	} finally {
 		db.close();
+		fs.rmSync(tmpDir, { recursive: true, force: true });
+	}
+});
+
+test('Supabase HTTPS REST (IPv4) hydrates & persists state, tickets, and reseller configs', async () => {
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-supa-rest-'));
+	const dbPath = path.join(tmpDir, 'kyoka-quest.db');
+	const origFetch = globalThis.fetch;
+	const origSupaUrl = process.env.SUPABASE_URL;
+	const origSupaKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+	const restWrites: Array<{ url: string; method: string; body?: any }> = [];
+
+	globalThis.fetch = (async (url: any, init?: any) => {
+		const u = String(url);
+		if (u.includes('.supabase.co/rest/v1/')) {
+			const method = String(init?.method || 'GET').toUpperCase();
+			if (method === 'GET') {
+				if (u.includes('bot_state?')) {
+					return {
+						ok: true,
+						json: async () => [
+							{ key: 'bot_prefix', value: '!', updated_at: new Date().toISOString() },
+						],
+					} as any;
+				}
+				return { ok: true, json: async () => [] } as any;
+			}
+			restWrites.push({
+				url: u,
+				method,
+				body: init?.body ? JSON.parse(String(init.body)) : undefined,
+			});
+			return { ok: true, json: async () => [] } as any;
+		}
+		return origFetch(url, init);
+	}) as any;
+
+	process.env.SUPABASE_URL = 'https://mockproj.supabase.co';
+	process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock-service-role-key';
+
+	const db = new KyokaDatabase(dbPath);
+	try {
+		await db.init();
+		assert.equal(db.pgEnabled, true);
+		assert.equal(db.pgMode, 'supabase_rest');
+		assert.equal(db.getPrefix(), '!');
+
+		db.saveTicket({
+			ticketId: 'tkt_test_1',
+			channelId: 'ch_ticket_1',
+			guildId: 'g_reseller_1',
+			userId: 'u_buyer_1',
+			plan: 'premium_7d',
+			priceUsd: 0.3,
+			ltcAddress: 'ltc1qtest',
+			resellerId: 'u_reseller_1',
+			status: 'open',
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		});
+		await db.flushPostgres();
+
+		assert.equal(db.getTicket('ch_ticket_1')?.ticketId, 'tkt_test_1');
+		assert.ok(
+			restWrites.some((w) => w.url.includes('bot_state') && w.body?.key === 'tickets_map'),
+		);
+	} finally {
+		db.close();
+		globalThis.fetch = origFetch;
+		if (origSupaUrl === undefined) delete process.env.SUPABASE_URL;
+		else process.env.SUPABASE_URL = origSupaUrl;
+		if (origSupaKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+		else process.env.SUPABASE_SERVICE_ROLE_KEY = origSupaKey;
 		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });
