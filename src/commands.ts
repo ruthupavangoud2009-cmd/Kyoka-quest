@@ -1325,8 +1325,6 @@ async function handlePing(
 	context: CommandRuntimeContext,
 ): Promise<void> {
 	const started = Date.now();
-	await res.defer(false);
-	const latencyMs = Date.now() - started;
 	const uptimeSecs = Math.max(
 		0,
 		Math.floor((Date.now() - context.runtime.bootedAt) / 1000),
@@ -1335,8 +1333,9 @@ async function handlePing(
 	const prefix = context.db.getPrefix();
 	const wsStatus = context.runtime.discordConnected ? 'Connected' : 'Reconnecting';
 	const avatarUrl = getPublicAssetUrl('kyoka-avatar.jpg');
+	const prepMs = Math.max(1, Date.now() - started);
 
-	await res.editReply(
+	await res.updateOrReply(
 		buildV2ContainerPanel({
 			accentColor: 0x57f287,
 			thumbnailUrl: avatarUrl,
@@ -1347,7 +1346,7 @@ async function handlePing(
 			sections: [
 				[
 					`ℹ️ **Gateway** — \`${wsStatus}\``,
-					`🚀 **REST Round-trip** — \`${latencyMs}ms\``,
+					`🚀 **Bot Response** — \`${prepMs}ms\` *(1-shot fast reply)*`,
 					`⏱️ **Uptime** — \`${formatDuration(uptimeSecs)}\`  ·  🗄️ ${formatDbBadge(context.db)}`,
 				].join('\n'),
 				`✅ **All systems nominal**  ·  \`${stats.configured_accounts}\` linked account(s)`,

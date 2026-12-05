@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import * as dns from 'node:dns';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import {
 	defaultStatusGateConfig,
@@ -391,6 +392,7 @@ export class KyokaDatabase {
 		try {
 			try {
 				dns.setDefaultResultOrder('ipv4first');
+				(net as any).setDefaultAutoSelectFamilyAttemptTimeout?.(3000);
 			} catch {
 				// Ignore on older runtimes
 			}
@@ -419,8 +421,9 @@ export class KyokaDatabase {
 				connectionString: normalizedPgUrl,
 				ssl: isLocal ? false : { rejectUnauthorized: false },
 				max: 5,
+				keepAlive: true,
 				idleTimeoutMillis: 30_000,
-				connectionTimeoutMillis: 10_000,
+				connectionTimeoutMillis: 15_000,
 			});
 			pool.on('error', (err: any) => {
 				this.pgError = err?.message || String(err);

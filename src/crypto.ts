@@ -38,7 +38,12 @@ export async function getOrCreateDepositWallet(
 	return { address: wallet.address, privateKey: wallet.privateKey, isNew: true };
 }
 
+let cachedLtcPrice: { price: number; fetchedAt: number } | null = null;
+
 export async function getLtcPriceUsd(fetchImpl: typeof fetch = fetch): Promise<number> {
+	if (fetchImpl === fetch && cachedLtcPrice && Date.now() - cachedLtcPrice.fetchedAt < 5 * 60_000) {
+		return cachedLtcPrice.price;
+	}
 	try {
 		const res = await fetchImpl(
 			'https://api.coingecko.com/api/v3/simple/price?ids=litecoin&vs_currencies=usd',
@@ -46,12 +51,15 @@ export async function getLtcPriceUsd(fetchImpl: typeof fetch = fetch): Promise<n
 		if (res.ok) {
 			const data = (await res.json()) as { litecoin?: { usd?: number } };
 			const price = Number(data?.litecoin?.usd);
-			if (Number.isFinite(price) && price > 0) return price;
+			if (Number.isFinite(price) && price > 0) {
+				if (fetchImpl === fetch) cachedLtcPrice = { price, fetchedAt: Date.now() };
+				return price;
+			}
 		}
 	} catch {
 		// Fall back cleanly
 	}
-	return Number(process.env.LTC_USD_FALLBACK || 85) || 85;
+	return cachedLtcPrice?.price || Number(process.env.LTC_USD_FALLBACK || 85) || 85;
 }
 
 export async function verifyLtcPayment(params: {
