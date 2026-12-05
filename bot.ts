@@ -570,6 +570,7 @@ async function main() {
 			}
 		}
 		await db.syncToCloud();
+		await db.flushPostgres();
 		db.close();
 		if (web) await web.stop();
 		process.exit(0);
@@ -607,6 +608,7 @@ async function main() {
 			if (activeClient) {
 				await activeClient.destroy().catch(() => {});
 			}
+			await db.flushPostgres();
 			db.close();
 		}
 		process.exit(0);
