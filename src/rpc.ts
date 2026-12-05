@@ -78,10 +78,15 @@ export const RPC_PRESETS: Record<
 		description: 'Playing Kyoka Quester — Auto Quest & RPC',
 		config: {
 			mode: 'game',
-			applicationId: '1445160676522856458',
 			name: 'Kyoka Quester',
 			details: 'Auto Quest & RPC',
 			state: '⚡ Quests • Music • 24/7 Voice',
+			largeImageUrl:
+				'https://raw.githubusercontent.com/ruthupavangoud2009-cmd/Kyoka-quest/main/assets/kyoka-avatar.jpg',
+			largeImageText: 'Kyoka Quester • Auto Quest & RPC',
+			smallImageUrl:
+				'https://raw.githubusercontent.com/ruthupavangoud2009-cmd/Kyoka-quest/main/assets/kyoka-banner.jpg',
+			smallImageText: 'Free • Fast • Reliable',
 			buttons: [
 				{ label: '⚡ Kyoka Quest Solver', url: 'https://discord.com' },
 				{ label: '✨ Auto Quest & RPC', url: 'https://discord.com' },

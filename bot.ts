@@ -446,13 +446,6 @@ async function main() {
 		let resolvedAppId = account.userId;
 
 		if (account.mode === 'bot') {
-			client.on(GatewayDispatchEvents.GuildCreate, ({ data }) => {
-				const gid = String((data as any)?.id || '');
-				if (gid && db.getAllowedServers().length > 0 && !db.isServerAllowed(gid)) {
-					console.warn(`[${BOT_NAME}] Leaving unauthorized server ${gid} (not in *allowserver list).`);
-					void (client.api.users as any).leaveGuild(gid).catch(() => {});
-				}
-			});
 			client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
 				const appId = String((data as any)?.application_id || resolvedAppId);
 				void handleInteraction(client, data, makeCommandContext(appId));

@@ -1000,6 +1000,22 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 
 		await handlePrefixMessage(
 			mockClient,
+			{ id: 'm-unauth', channel_id: 'ch1', guild_id: 'unauth-999', content: '!ping', author: { id: 'u-caller', username: 'Caller' } },
+			context,
+			'app-123',
+		);
+		assert.ok(String(messagesCreated.at(-1).payload.content || '').includes('Server Not Authorized'));
+
+		await handlePrefixMessage(
+			mockClient,
+			{ id: 'm-addsrv', channel_id: 'ch1', guild_id: 'g1', content: '!addserver g1', author: { id: 'owner-1', username: 'Owner' } },
+			context,
+			'app-123',
+		);
+		assert.equal(db.isServerAllowed('g1'), true);
+
+		await handlePrefixMessage(
+			mockClient,
 			{ id: 'm-addres', channel_id: 'ch1', guild_id: 'g1', content: '!addreseller <@555444333222111000>', author: { id: 'owner-1', username: 'Owner' } },
 			context,
 			'app-123',

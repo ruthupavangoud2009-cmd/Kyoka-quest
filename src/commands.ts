@@ -4568,11 +4568,12 @@ async function handleResellerPanel(
 	await res.reply(panelPayload);
 }
 
-function getPublicAssetUrl(filename: string): string | undefined {
+function getPublicAssetUrl(filename: string): string {
 	const base = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '')
 		.trim()
 		.replace(/\/+$/, '');
-	return base ? `${base}/assets/${filename}` : undefined;
+	if (base) return `${base}/assets/${filename}`;
+	return `https://raw.githubusercontent.com/ruthupavangoud2009-cmd/Kyoka-quest/main/assets/${filename}`;
 }
 
 async function fetchBotBrandingAssets(
@@ -4636,7 +4637,7 @@ async function handleOwnerRpc(
 				status,
 				target: 'user',
 				preset: 'kyoka_quester',
-				applicationId: branding.botId || '1445160676522856458',
+				applicationId: branding.botId || context.applicationId || undefined,
 				name: 'Kyoka Quester',
 				details: 'Auto Quest & RPC',
 				state: '⚡ Quests • Music • 24/7 Voice',
@@ -5397,6 +5398,19 @@ export async function dispatchCommand(
 		await res.reply({
 			ephemeral: true,
 			content: 'You are restricted from using Kyoka Quest commands.',
+		});
+		return;
+	}
+
+	if (
+		inv.guildId &&
+		context.db.getAllowedServers().length > 0 &&
+		!context.db.isServerAllowed(inv.guildId) &&
+		!isBotOwner(inv.caller.id, context)
+	) {
+		await res.reply({
+			ephemeral: true,
+			content: `🔒 **Server Not Authorized.** Talk to the Bot Owner to authorize this server (\`*addserver ${inv.guildId}\`).`,
 		});
 		return;
 	}

@@ -342,7 +342,8 @@ function buildArgsForCommand(
 		case 'setfreerequirement':
 			if (!args.tag && positional[0]) args.tag = rawTail || positional[0];
 			return { commandName: 'setfreerequirment', args };
-		case 'allowserver': {
+		case 'allowserver':
+		case 'addserver': {
 			const first = positional[0]?.toLowerCase();
 			if (first === 'remove' || first === 'list' || first === 'add') {
 				args.action = first;
