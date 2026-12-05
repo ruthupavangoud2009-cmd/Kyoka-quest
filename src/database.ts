@@ -1008,8 +1008,11 @@ export class KyokaDatabase {
 		}
 		const restKey = (
 			process.env.SUPABASE_SERVICE_ROLE_KEY ||
+			process.env.SUPABASE_SECRET_KEY ||
+			process.env.SUPABASE_SERVICE_KEY ||
 			process.env.SUPABASE_KEY ||
 			process.env.SUPABASE_ANON_KEY ||
+			process.env.SUPABASE_PUBLISHABLE_KEY ||
 			''
 		).trim();
 		if (!restUrl || !/^https?:\/\//i.test(restUrl) || !restKey) {
@@ -1018,10 +1021,16 @@ export class KyokaDatabase {
 		try {
 			this.supabaseRestUrl = restUrl;
 			this.supabaseRestKey = restKey;
-			const fetchTable = async (name: string): Promise<any[]> => {
-				const r = await this.supabaseRestFetch(`${name}?select=*`, { method: 'GET' });
+			const fetchTable = async (name: string, extraQuery = ''): Promise<any[]> => {
+				const q = extraQuery ? `${name}?select=*&${extraQuery}` : `${name}?select=*`;
+				const r = await this.supabaseRestFetch(q, { method: 'GET' });
 				if (!r.ok) {
 					const txt = await r.text().catch(() => '');
+					if (r.status === 404 || txt.includes('PGRST205') || txt.includes('does not exist')) {
+						throw new Error(
+							`Supabase table "${name}" missing — paste supabase_schema.sql into Supabase SQL Editor and click Run`,
+						);
+					}
 					throw new Error(`Supabase REST ${name} HTTP ${r.status}: ${txt.slice(0, 120)}`);
 				}
 				const json = await r.json();
@@ -1031,7 +1040,7 @@ export class KyokaDatabase {
 				await Promise.all([
 					fetchTable('bot_state'),
 					fetchTable('quests'),
-					fetchTable('cycle_logs&order=id.desc&limit=50'),
+					fetchTable('cycle_logs', 'order=id.desc&limit=50'),
 					fetchTable('user_configs'),
 					fetchTable('user_wallets'),
 					fetchTable('license_keys'),
