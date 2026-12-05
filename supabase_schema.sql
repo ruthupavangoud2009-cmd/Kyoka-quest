@@ -1,13 +1,13 @@
--- Run this ONCE in Supabase -> SQL Editor if you connect via HTTPS REST (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY)
--- (If you connect via PostgreSQL Session Pooler DATABASE_URL, Kyoka Quest creates these tables automatically.)
+-- Kyoka Quest — Complete Supabase Schema (Idempotent & Safe to Run Multiple Times)
+-- Paste this entire file into Supabase -> SQL Editor -> New Query -> Run
 
-CREATE TABLE IF NOT EXISTS bot_state (
+CREATE TABLE IF NOT EXISTS public.bot_state (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS quests (
+CREATE TABLE IF NOT EXISTS public.quests (
 	quest_id TEXT PRIMARY KEY,
 	quest_name TEXT NOT NULL,
 	app_name TEXT NOT NULL,
@@ -19,8 +19,10 @@ CREATE TABLE IF NOT EXISTS quests (
 	last_error TEXT,
 	updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_quests_status ON public.quests (status);
+CREATE INDEX IF NOT EXISTS idx_quests_updated_at ON public.quests (updated_at DESC);
 
-CREATE TABLE IF NOT EXISTS cycle_logs (
+CREATE TABLE IF NOT EXISTS public.cycle_logs (
 	id BIGINT PRIMARY KEY,
 	started_at TEXT NOT NULL,
 	finished_at TEXT,
@@ -30,8 +32,9 @@ CREATE TABLE IF NOT EXISTS cycle_logs (
 	status TEXT NOT NULL,
 	summary TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_cycle_logs_id_desc ON public.cycle_logs (id DESC);
 
-CREATE TABLE IF NOT EXISTS user_configs (
+CREATE TABLE IF NOT EXISTS public.user_configs (
 	discord_user_id TEXT PRIMARY KEY,
 	token_enc TEXT NOT NULL,
 	discord_username TEXT,
@@ -39,7 +42,7 @@ CREATE TABLE IF NOT EXISTS user_configs (
 	updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS user_wallets (
+CREATE TABLE IF NOT EXISTS public.user_wallets (
 	discord_user_id TEXT PRIMARY KEY,
 	address TEXT NOT NULL,
 	private_key_enc TEXT NOT NULL,
@@ -49,7 +52,7 @@ CREATE TABLE IF NOT EXISTS user_wallets (
 	updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS crypto_sweeps (
+CREATE TABLE IF NOT EXISTS public.crypto_sweeps (
 	tx_hash TEXT PRIMARY KEY,
 	discord_user_id TEXT NOT NULL,
 	from_address TEXT NOT NULL,
@@ -60,8 +63,9 @@ CREATE TABLE IF NOT EXISTS crypto_sweeps (
 	status TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_crypto_sweeps_user ON public.crypto_sweeps (discord_user_id);
 
-CREATE TABLE IF NOT EXISTS license_keys (
+CREATE TABLE IF NOT EXISTS public.license_keys (
 	key_code TEXT PRIMARY KEY,
 	plan TEXT NOT NULL,
 	duration_hours INTEGER NOT NULL,
@@ -72,11 +76,18 @@ CREATE TABLE IF NOT EXISTS license_keys (
 	tx_ref TEXT,
 	created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_license_keys_redeemed_by ON public.license_keys (redeemed_by);
 
-CREATE TABLE IF NOT EXISTS user_subscriptions (
+CREATE TABLE IF NOT EXISTS public.user_subscriptions (
 	discord_user_id TEXT PRIMARY KEY,
 	plan TEXT NOT NULL,
 	expires_at TEXT NOT NULL,
 	key_code TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+
+-- Ensure PostgREST roles can access all tables and refresh schema cache immediately
+GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO postgres, service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role;
+NOTIFY pgrst, 'reload schema';

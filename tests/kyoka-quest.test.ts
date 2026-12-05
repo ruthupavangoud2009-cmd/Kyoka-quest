@@ -1390,6 +1390,7 @@ test('Supabase HTTPS REST (IPv4) full CRUD & restart persistence across all tabl
 		// Restart simulation with a fresh local DB path (hydrates 100% from Supabase)
 		await db2.init();
 		assert.equal(db2.pgEnabled, true);
+		assert.equal(db2.getStats().db_engine, 'supabase');
 		assert.equal(db2.getUserToken('u100')?.token, 'user-tok-1');
 		assert.equal(db2.getUserToken('u200'), null); // deleted!
 		assert.equal(db2.isReseller('reseller-1'), true);
@@ -1409,5 +1410,73 @@ test('Supabase HTTPS REST (IPv4) full CRUD & restart persistence across all tabl
 		else process.env.SUPABASE_SECRET_KEY = origSupaKey;
 		fs.rmSync(tmpDir1, { recursive: true, force: true });
 		fs.rmSync(tmpDir2, { recursive: true, force: true });
+	}
+});
+
+test('supabase_schema.sql defines all 8 tables & missing table fallback reports SQLite honestly + sb_secret_ headers', async () => {
+	const schemaSql = fs.readFileSync(path.join(process.cwd(), 'supabase_schema.sql'), 'utf8');
+	for (const tbl of [
+		'bot_state',
+		'quests',
+		'cycle_logs',
+		'user_configs',
+		'user_wallets',
+		'crypto_sweeps',
+		'license_keys',
+		'user_subscriptions',
+	]) {
+		assert.ok(
+			schemaSql.includes(`CREATE TABLE IF NOT EXISTS public.${tbl}`),
+			`supabase_schema.sql missing CREATE TABLE IF NOT EXISTS public.${tbl}`,
+		);
+	}
+	assert.ok(schemaSql.includes("NOTIFY pgrst, 'reload schema'"));
+
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoka-supa-missing-'));
+	const origFetch = globalThis.fetch;
+	const origSupaUrl = process.env.SUPABASE_URL;
+	const origSupaKey = process.env.SUPABASE_SECRET_KEY;
+	const seenHeaders: Array<{ apikey?: string; authorization?: string }> = [];
+
+	globalThis.fetch = (async (url: any, init?: any) => {
+		const u = String(url);
+		if (u.includes('.supabase.co/rest/v1/')) {
+			const h = (init?.headers || {}) as Record<string, string>;
+			seenHeaders.push({ apikey: h.apikey, authorization: h.Authorization });
+			if (u.includes('cycle_logs')) {
+				return {
+					ok: false,
+					status: 404,
+					text: async () => '{"code":"PGRST205","message":"Could not find the table \'public.cycle_logs\' in the schema cache"}',
+				} as any;
+			}
+			return { ok: true, json: async () => [] } as any;
+		}
+		return origFetch(url, init);
+	}) as any;
+
+	process.env.SUPABASE_URL = 'https://mockproj.supabase.co';
+	process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key';
+
+	const db = new KyokaDatabase(path.join(tmpDir, 'kyoka-quest.db'));
+	try {
+		await db.init();
+		assert.equal(db.pgEnabled, false);
+		assert.ok(db.pgError?.includes('cycle_logs'));
+		assert.ok(db.pgError?.includes('supabase_schema.sql'));
+		assert.equal(db.getStats().db_engine, 'sqlite');
+		assert.ok(seenHeaders.length > 0);
+		for (const h of seenHeaders) {
+			assert.equal(h.apikey, 'sb_secret_test_key');
+			assert.equal(h.authorization, undefined);
+		}
+	} finally {
+		db.close();
+		globalThis.fetch = origFetch;
+		if (origSupaUrl === undefined) delete process.env.SUPABASE_URL;
+		else process.env.SUPABASE_URL = origSupaUrl;
+		if (origSupaKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+		else process.env.SUPABASE_SECRET_KEY = origSupaKey;
+		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 });

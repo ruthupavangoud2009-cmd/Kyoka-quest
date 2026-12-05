@@ -59,7 +59,7 @@ export interface BotStats {
 	last_username: string | null;
 	last_cycle_at: string | null;
 	started_at: string;
-	db_engine: 'sqlite' | 'json';
+	db_engine: 'supabase' | 'postgres' | 'sqlite' | 'json';
 	db_path: string;
 }
 
@@ -819,38 +819,60 @@ export class KyokaDatabase {
 			process.env.SUPABASE_PUBLISHABLE_KEY ||
 			''
 		).trim();
-		if (!restUrl || !/^https?:\/\//i.test(restUrl) || !restKey) {
+		if (!restUrl) {
+			return;
+		}
+		if (!/^https?:\/\//i.test(restUrl)) {
+			this.pgError = 'SUPABASE_URL must be an https://<project>.supabase.co URL';
+			console.error(`[Kyoka DB] ERROR: ${this.pgError}`);
+			return;
+		}
+		if (!restKey) {
+			this.pgError = 'SUPABASE_URL is set, but SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is missing';
+			console.error(`[Kyoka DB] ERROR: ${this.pgError}`);
 			return;
 		}
 		try {
 			this.supabaseRestUrl = restUrl;
 			this.supabaseRestKey = restKey;
-			const fetchTable = async (name: string, extraQuery = ''): Promise<any[]> => {
-				const q = extraQuery ? `${name}?select=*&${extraQuery}` : `${name}?select=*`;
-				const r = await this.supabaseRestFetch(q, { method: 'GET' });
-				if (!r.ok) {
-					const txt = await r.text().catch(() => '');
-					if (r.status === 404 || txt.includes('PGRST205') || txt.includes('does not exist')) {
-						throw new Error(
-							`Supabase table "${name}" missing — paste supabase_schema.sql into Supabase SQL Editor and click Run`,
-						);
+			const tableSpecs: Array<[string, string?]> = [
+				['bot_state'],
+				['quests'],
+				['cycle_logs', 'order=id.desc&limit=50'],
+				['user_configs'],
+				['user_wallets'],
+				['crypto_sweeps'],
+				['license_keys'],
+				['user_subscriptions'],
+			];
+			const missingTables: string[] = [];
+			const results = await Promise.allSettled(
+				tableSpecs.map(async ([name, extraQuery]) => {
+					const q = extraQuery ? `${name}?select=*&${extraQuery}` : `${name}?select=*`;
+					const r = await this.supabaseRestFetch(q, { method: 'GET' });
+					if (!r.ok) {
+						const txt = await r.text().catch(() => '');
+						if (r.status === 404 || txt.includes('PGRST205') || txt.includes('does not exist')) {
+							missingTables.push(name);
+							throw new Error(`missing:${name}`);
+						}
+						throw new Error(`Supabase REST ${name} HTTP ${r.status}: ${txt.slice(0, 120)}`);
 					}
-					throw new Error(`Supabase REST ${name} HTTP ${r.status}: ${txt.slice(0, 120)}`);
-				}
-				const json = await r.json();
-				return Array.isArray(json) ? json : [];
-			};
+					const json = await r.json();
+					return Array.isArray(json) ? json : [];
+				}),
+			);
+			if (missingTables.length > 0) {
+				throw new Error(
+					`Missing Supabase table(s): ${missingTables.join(', ')} — paste supabase_schema.sql into Supabase SQL Editor and click Run`,
+				);
+			}
+			const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+			if (firstRejected) {
+				throw firstRejected.reason;
+			}
 			const [stateRows, questRows, cycleRows, userRows, walletRows, sweepRows, keyRows, subRows] =
-				await Promise.all([
-					fetchTable('bot_state'),
-					fetchTable('quests'),
-					fetchTable('cycle_logs', 'order=id.desc&limit=50'),
-					fetchTable('user_configs'),
-					fetchTable('user_wallets'),
-					fetchTable('crypto_sweeps'),
-					fetchTable('license_keys'),
-					fetchTable('user_subscriptions'),
-				]);
+				results.map((r) => (r as PromiseFulfilledResult<any[]>).value);
 			this.hydrateRowsIntoLocalCache({
 				stateRows,
 				questRows,
@@ -1490,8 +1512,18 @@ export class KyokaDatabase {
 			last_username: this.getSetting('last_username'),
 			last_cycle_at: this.getSetting('last_cycle_at'),
 			started_at: this.getSetting('started_at') || new Date().toISOString(),
-			db_engine: this.engine,
-			db_path: this.engine === 'sqlite' ? this.dbPath : this.backupJsonPath,
+			db_engine: this.pgEnabled
+				? this.pgMode === 'supabase_rest'
+					? 'supabase'
+					: 'postgres'
+				: this.engine,
+			db_path: this.pgEnabled
+				? this.pgMode === 'supabase_rest'
+					? this.supabaseRestUrl || 'supabase'
+					: 'supabase-postgres'
+				: this.engine === 'sqlite'
+					? this.dbPath
+					: this.backupJsonPath,
 		};
 	}
 
