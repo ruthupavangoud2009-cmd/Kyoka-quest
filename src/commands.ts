@@ -2761,6 +2761,15 @@ async function handleBuy(
 	const prefix = context.db.getPrefix();
 	const subAction = String(inv.args.plan || inv.args.action || '').trim().toLowerCase();
 
+	if (
+		(inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') &&
+		subAction &&
+		subAction !== 'panel' &&
+		!subAction.startsWith('tx_modal:')
+	) {
+		await res.defer(true);
+	}
+
 	if (!subAction || subAction === 'panel') {
 		await res.updateOrReply(buildBuyPanelPayload(prefix));
 		return;
@@ -3004,9 +3013,6 @@ async function handleBuy(
 	}
 
 	if (subAction.startsWith('check_ltc:')) {
-		if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
-			await res.defer(true);
-		}
 		const isMonth = subAction.endsWith('30d');
 		const planKey = isMonth ? 'premium_30d' : 'premium_7d';
 		const resellerCfg = inv.guildId ? context.db.getResellerConfig(inv.guildId) : null;
@@ -4164,6 +4170,9 @@ async function handleBadges(
 	client?: any,
 ): Promise<void> {
 	const targetId = extractDiscordId(inv.args.user) || inv.caller.id;
+	if (inv.source === 'slash' || inv.source === 'button' || inv.source === 'modal') {
+		await res.defer(true);
+	}
 	let username = inv.caller.id === targetId ? inv.caller.username : targetId;
 	let flags = 0;
 	let avatarUrl: string | undefined;
@@ -4566,11 +4575,14 @@ async function handleOwnerRpc(
 }
 
 async function handleBotInfo(
-	_inv: CommandInvocation,
+	inv: CommandInvocation,
 	res: CommandResponder,
 	context: CommandRuntimeContext,
 	client?: any,
 ): Promise<void> {
+	if (inv.source === 'slash' || inv.source === 'button') {
+		await res.defer(inv.source === 'button');
+	}
 	const branding = await fetchBotBrandingAssets(client, context);
 	const stats = context.db.getStats();
 	const prefix = context.db.getPrefix();

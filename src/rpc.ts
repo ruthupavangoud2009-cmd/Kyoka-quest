@@ -297,9 +297,7 @@ export async function resolveDiscordAsset(
 	}
 
 	if (/^https?:\/\//i.test(trimmed)) {
-		return {
-			id: `mp:external/kyoka/${trimmed.replace(/^https?:\/\//i, '')}`,
-		};
+		return null;
 	}
 
 	if (!applicationId) {
@@ -407,14 +405,24 @@ export async function buildPresencePayload(
 		activity.type = ACTIVITY_COMPETING;
 	} else {
 		activity.type = ACTIVITY_PLAYING;
-		if (config.applicationId) {
-			activity.application_id = config.applicationId;
+		activity.application_id = config.applicationId || FALLBACK_EXTERNAL_APP_ID;
+	}
+
+	if (Array.isArray(config.buttons) && config.buttons.length > 0) {
+		const validButtons = config.buttons
+			.filter((b) => b?.label && b?.url && /^https?:\/\//i.test(b.url))
+			.slice(0, 2);
+		if (validButtons.length > 0) {
+			activity.buttons = validButtons.map((b) => b.label.slice(0, 32));
+			activity.metadata = {
+				button_urls: validButtons.map((b) => b.url),
+			};
 		}
 	}
 
 	const appForAssets =
 		config.mode === 'game' || config.mode === 'twitch'
-			? config.applicationId
+			? config.applicationId || FALLBACK_EXTERNAL_APP_ID
 			: undefined;
 
 	const [largeAsset, smallAsset] = await Promise.all([
@@ -488,6 +496,10 @@ export async function resolveExternalRpcAssets(
 							headers: {
 								Authorization: userToken,
 								'Content-Type': 'application/json',
+								'User-Agent':
+									'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+								Origin: 'https://discord.com',
+								Referer: 'https://discord.com/channels/@me',
 							},
 							body: JSON.stringify({ urls: uncached }),
 						},
