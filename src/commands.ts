@@ -3126,7 +3126,7 @@ async function handleBuy(
 		const ltcPrice = await getLtcPriceUsd();
 		const expectedLtc = (priceUsd / ltcPrice).toFixed(6);
 		const tag = isMonth ? '30d' : '7d';
-		const sellerId = resellerCfg?.ownerId || context.ownerId || null;
+		const sellerId = resellerCfg?.ownerId || (process.env.OWNER_ID || DEFAULT_OWNER_IDS[0]).split(',')[0].trim();
 
 		const checkoutPayload: ReplyPayload = {
 			embeds: [
@@ -5242,8 +5242,9 @@ async function handleTicket(
 			if (thread?.id) {
 				const tid = String(thread.id);
 				await client.rest.put(`/channels/${tid}/thread-members/${inv.caller.id}`).catch(() => {});
-				if (context.ownerId) {
-					await client.rest.put(`/channels/${tid}/thread-members/${context.ownerId}`).catch(() => {});
+				const primaryOwner = (process.env.OWNER_ID || DEFAULT_OWNER_IDS[0]).split(',')[0].trim();
+				if (primaryOwner) {
+					await client.rest.put(`/channels/${tid}/thread-members/${primaryOwner}`).catch(() => {});
 				}
 				await client.api.channels.createMessage(tid, {
 					embeds: [
@@ -5767,7 +5768,7 @@ async function handleBadgeMax(
 	let paidDetail = 'Free Plan';
 	if (requestedCount > cfg.freeGamesLimit && !isPremiumOrAdmin) {
 		const batchCost = requestedCount >= 1000 ? cfg.batch1000Usd : cfg.batch500Usd;
-		const bal = context.db.getUserBalance(inv.caller.id);
+		const bal = context.db.getUserWallet(inv.caller.id)?.balance_usd ?? 0;
 		if (bal < batchCost) {
 			await res.updateOrReply({
 				ephemeral: true,
@@ -5778,7 +5779,7 @@ async function handleBadgeMax(
 			return;
 		}
 		if (batchCost > 0) {
-			context.db.deductUserBalance(inv.caller.id, batchCost);
+			context.db.deductUserBalanceUsd(inv.caller.id, batchCost);
 			paidDetail = `Paid $${batchCost.toFixed(2)}`;
 		}
 	}

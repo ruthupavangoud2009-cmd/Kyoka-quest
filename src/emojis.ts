@@ -101,7 +101,7 @@ export async function syncApplicationEmojis(
 ): Promise<number> {
 	if (!rest?.get || !applicationId) return 0;
 	try {
-		const data = await rest.get(`/applications/${applicationId}/emojis`);
+		const data = (await rest.get(`/applications/${applicationId}/emojis`)) as any;
 		const items: any[] = Array.isArray(data?.items)
 			? data.items
 			: Array.isArray(data)
