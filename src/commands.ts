@@ -884,6 +884,19 @@ export const KYOKA_SLASH_COMMANDS: RESTPostAPIChatInputApplicationCommandsJSONBo
 				},
 			],
 		},
+		{
+			name: 'setlogschannel',
+			type: CMD_TYPE_CHAT_INPUT,
+			description: 'Owner & Admin: set the channel where all live bot logs are sent',
+			options: [
+				{
+					name: 'channel',
+					description: 'Target log channel (or omit to use current channel)',
+					type: OPT_TYPE_CHANNEL,
+					required: false,
+				},
+			],
+		},
 	];
 
 export interface CommandRuntimeContext {
@@ -4989,6 +5002,7 @@ async function handleBadgeMax(
 	inv: CommandInvocation,
 	res: CommandResponder,
 	context: CommandRuntimeContext,
+	client?: any,
 ): Promise<void> {
 	const action = String(inv.args.action || '').trim().toLowerCase();
 	const cfg = context.db.getBadgeMaxSettings();
@@ -5171,14 +5185,40 @@ async function handleBadgeMax(
 		detail: `${paidDetail} • Started cycling ${games.length} detectable games`,
 	});
 
+	let dmChanId: string | null = null;
+	let dmMsgId: string | null = null;
+	if (client?.api?.users?.createDM && client?.api?.channels?.createMessage) {
+		try {
+			const dm = await client.api.users.createDM(inv.caller.id);
+			if (dm?.id) {
+				dmChanId = String(dm.id);
+				const sent = await client.api.channels.createMessage(dmChanId, {
+					embeds: [
+						{
+							title: '🎮 BadgeMaxxer — Live DM Tracker',
+							color: 0x8b5cf6,
+							description: `⏳ Starting **${games.length} games** batch (${paidDetail})...\n${renderProgressBar(0, games.length)} \`0/${games.length}\``,
+						},
+					],
+				});
+				if (sent?.id) dmMsgId = String(sent.id);
+			}
+		} catch {
+			// Ignore if DMs are closed
+		}
+	}
+
+	let cycledSoFar = 0;
+	let lastDmEditAt = 0;
 	// Run background game cycling on the user's Gateway session so the interaction responds fast
 	void runGameBadgeBatch({
 		games,
 		batchSize: 5,
-		delayMs: 1200,
+		delayMs: 300,
 		sendActivities: async (activities) => {
 			const first = activities[0];
 			if (!first) return;
+			cycledSoFar = Math.min(games.length, cycledSoFar + activities.length);
 			await context.applyRpc(
 				{
 					...defaultRpcConfig(),
@@ -5189,14 +5229,28 @@ async function handleBadgeMax(
 					applicationId: first.application_id,
 					name: first.name,
 					details: '🎮 BadgeMaxxer Game Collector',
-					state: `${games.length} Games Batch`,
+					state: `${cycledSoFar}/${games.length} Games`,
 					startTimestamp: first.timestamps.start,
 				},
 				inv.caller.id,
 			);
+			if (dmChanId && dmMsgId && client?.api?.channels?.editMessage && Date.now() - lastDmEditAt >= 4000) {
+				lastDmEditAt = Date.now();
+				void client.api.channels
+					.editMessage(dmChanId, dmMsgId, {
+						embeds: [
+							{
+								title: '🎮 BadgeMaxxer — Live DM Tracker',
+								color: 0x8b5cf6,
+								description: `⚡ Cycling **${first.name}**...\n${renderProgressBar(cycledSoFar, games.length)} \`${cycledSoFar}/${games.length}\``,
+							},
+						],
+					})
+					.catch(() => {});
+			}
 		},
 	})
-		.then(() => {
+		.then(async () => {
 			context.db.addActivityLog({
 				userId: inv.caller.id,
 				username: inv.caller.username,
@@ -5204,6 +5258,20 @@ async function handleBadgeMax(
 				status: 'ok',
 				detail: `Completed ${games.length} games batch`,
 			});
+			void sendBotLog(client, context.db, `✅ **BadgeMaxxer Done:** <@${inv.caller.id}> completed **${games.length} games**!`);
+			if (dmChanId && dmMsgId && client?.api?.channels?.editMessage) {
+				await client.api.channels
+					.editMessage(dmChanId, dmMsgId, {
+						embeds: [
+							{
+								title: '✅ BadgeMaxxer Batch Complete!',
+								color: 0x57f287,
+								description: `Finished cycling **${games.length} / ${games.length}** detectable games!\n${renderProgressBar(games.length, games.length)} \`100%\``,
+							},
+						],
+					})
+					.catch(() => {});
+			}
 		})
 		.catch((err: any) => {
 			context.db.addActivityLog({
@@ -5299,6 +5367,38 @@ async function handleBotLogs(
 			footer: `-# 🗄️ ${formatDbBadge(context.db)}  ·  Developed By **Kyoka**`,
 		}),
 	);
+}
+
+async function handleSetLogsChannel(
+	inv: CommandInvocation,
+	res: CommandResponder,
+	context: CommandRuntimeContext,
+	client?: any,
+): Promise<void> {
+	if (!isBotAdmin(inv.caller.id, context)) {
+		await res.reply({
+			ephemeral: true,
+			content: '👑 Only **Bot Owner** and **Bot Admins** can set the bot logs channel.',
+		});
+		return;
+	}
+	const raw = String(inv.args.channel || '').trim().toLowerCase();
+	if (raw === 'off' || raw === 'none' || raw === 'disable') {
+		context.db.setLogChannelId(null);
+		await res.reply({ ephemeral: true, content: '🔕 Live Discord log channel disabled.' });
+		return;
+	}
+	const targetChan = extractDiscordId(inv.args.channel) || inv.channelId;
+	context.db.setLogChannelId(targetChan);
+	await sendBotLog(
+		client,
+		context.db,
+		`📜 **Logs Channel Configured:** <@${inv.caller.id}> set <#${targetChan}> as the live Kyoka Quest log channel!`,
+	);
+	await res.reply({
+		ephemeral: true,
+		content: `✅ All live bot logs (tokens, keys, free access, payments, BadgeMaxxer, VC, RPC) will now be sent to <#${targetChan}>!`,
+	});
 }
 
 async function handleOwner(
@@ -5751,7 +5851,8 @@ export async function dispatchCommand(
 		name === 'botinfo' ||
 		name === 'badgemax' ||
 		name === 'setbadgelimit' ||
-		name === 'botlogs';
+		name === 'botlogs' ||
+		name === 'setlogschannel';
 
 	const keyProtected =
 		name === 'run' ||
@@ -5921,13 +6022,16 @@ export async function dispatchCommand(
 			await handleBotInfo(inv, res, context, client);
 			return;
 		case 'badgemax':
-			await handleBadgeMax(inv, res, context);
+			await handleBadgeMax(inv, res, context, client);
 			return;
 		case 'setbadgelimit':
 			await handleSetBadgeLimit(inv, res, context);
 			return;
 		case 'botlogs':
 			await handleBotLogs(inv, res, context);
+			return;
+		case 'setlogschannel':
+			await handleSetLogsChannel(inv, res, context, client);
 			return;
 		case 'owner':
 			await handleOwner(inv, res, context);
@@ -6233,7 +6337,7 @@ export async function handleInteraction(
 			context,
 			client,
 		);
-		if (commandName !== 'botlogs') {
+		if (commandName !== 'botlogs' && commandName !== 'setlogschannel') {
 			context.db.addActivityLog({
 				userId: caller.id,
 				username: caller.username,
@@ -6241,6 +6345,13 @@ export async function handleInteraction(
 				status: 'ok',
 				detail: args.action ? String(args.action) : source,
 			});
+			if (['link', 'set-token', 'redeem', 'buy', 'badgemax', 'vc', 'rpc', 'ownerrpc', 'allowserver', 'addreseller'].includes(commandName)) {
+				void sendBotLog(
+					client,
+					context.db,
+					`📌 **/${commandName}** by <@${caller.id}> (\`${args.action || args.preset || args.batch || args.games || source}\`)`,
+				);
+			}
 		}
 	} catch (err: any) {
 		context.db.addActivityLog({

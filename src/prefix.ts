@@ -430,6 +430,10 @@ function buildArgsForCommand(
 		case 'logs':
 			if (!args.limit && positional[0]) args.limit = Number(positional[0]) || 15;
 			return { commandName: 'botlogs', args };
+		case 'setlogschannel':
+		case 'setlogchannel':
+			if (!args.channel && positional[0]) args.channel = positional[0];
+			return { commandName: 'setlogschannel', args };
 		default:
 			return { commandName: command, args };
 	}

@@ -446,6 +446,50 @@ async function main() {
 		let resolvedAppId = account.userId;
 
 		if (account.mode === 'bot') {
+			const alertCooldowns = new Map<string, number>();
+			const notifyOwnerAlert = async (alertKey: string, title: string, detail: string) => {
+				const last = alertCooldowns.get(alertKey) || 0;
+				if (Date.now() - last < 5 * 60_000) return;
+				alertCooldowns.set(alertKey, Date.now());
+				const owners = Array.from(
+					new Set([
+						...DEFAULT_OWNER_IDS,
+						...activeOwnerIds,
+						...db.getExtraOwners(),
+						...String(process.env.OWNER_ID || '').split(',').map((s) => s.trim()).filter(Boolean),
+					]),
+				);
+				for (const oid of owners) {
+					try {
+						const dm = await (client.api as any).users.createDM(oid);
+						if (dm?.id) {
+							await (client.api as any).channels.createMessage(dm.id, {
+								embeds: [{ title, color: 0xed4245, description: detail, timestamp: new Date().toISOString() }],
+							});
+						}
+					} catch {
+						// Ignore if owner DMs are closed
+					}
+				}
+			};
+			if (!db.pgEnabled && (process.env.DATABASE_URL || process.env.POSTGRES_URL || db.pgError)) {
+				void notifyOwnerAlert(
+					'supabase_down',
+					'🚨 Kyoka Alert: Supabase Disconnected',
+					`PostgreSQL is not connected (\`${db.pgError || 'DATABASE_URL failed'}\`). Using temporary local storage.\nFix: In Supabase click **Connect -> Session Pooler (IPv4)** and paste into Render \`DATABASE_URL\`.`,
+				);
+			}
+			try {
+				(client.rest as any)?.on?.('rateLimited', (info: any) => {
+					void notifyOwnerAlert(
+						'rate_limit',
+						'⚠️ Kyoka Alert: Discord Rate Limit',
+						`Route: \`${info?.route || 'unknown'}\` • Retry after: \`${info?.timeToReset ?? info?.retryAfter ?? '?'}ms\``,
+					);
+				});
+			} catch {
+				// Ignore if rest emitter unavailable
+			}
 			client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
 				const appId = String((data as any)?.application_id || resolvedAppId);
 				void handleInteraction(client, data, makeCommandContext(appId));

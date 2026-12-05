@@ -447,6 +447,16 @@ export const COMMAND_DOCS: CommandDocEntry[] = [
 			'Shows who used BadgeMaxxer, HypeSquad, Quests, VC, RPC, Keys, or Payments, whether it worked or failed, and when.',
 		ownerOnly: true,
 	},
+	{
+		name: 'setlogschannel',
+		category: 'Owner Only',
+		usage: '/setlogschannel <#channel>',
+		prefixUsage: '{prefix}setlogschannel <#channel|off>',
+		summary: 'Owner & Admin: set the channel where all live bot logs are posted',
+		details:
+			'Routes all token links, key redemptions, free access grants, payments, BadgeMaxxer runs, and VC/RPC events to your chosen channel.',
+		ownerOnly: true,
+	},
 ];
 
 interface ModuleMeta {
