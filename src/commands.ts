@@ -2185,37 +2185,32 @@ function buildRpcStudioPayload(
 	note?: string,
 ): ReplyPayload {
 	const presetLines = Object.entries(RPC_PRESETS)
-		.map(([k, v]) => `• \`${k}\` — **${v.label}** (${v.description})`)
-		.join('\n');
+		.map(([k, v]) => `• \`${k}\` — **${v.label}**`)
+		.join('  ·  ');
 
-	return {
-		embeds: [
-			{
-				title: '🎮 Kyoka Quest — Rich Presence (RPC) Studio',
-				color: cfg.enabled ? 0x57f287 : 0x5865f2,
-				description:
-					(note ? `${note}\n\n` : '') +
-					`**Current RPC:** ${describeRpcConfig(cfg)}\n` +
-					`**Quick CLI:** \`${prefix}rpc preset gta6_troll\` or \`${prefix}rpc spotify "Starboy" "The Weeknd"\``,
-				fields: [
-					{
-						name: 'Available 1-Click Presets (from Discord-RPC, custom-status & gta6-rpc-troll)',
-						value: presetLines,
-					},
-				],
-				footer: {
-					text: 'Tap any preset button below, open Custom RPC Wizard, or download Desktop IPC Script!',
-				},
-			},
+	return buildV2ContainerPanel({
+		accentColor: cfg.enabled ? 0x57f287 : 0x8b5cf6,
+		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
+		header: [
+			`**🎮 KYOKA QUEST — RICH PRESENCE (RPC) STUDIO**`,
+			`-# Select any preset, open Custom Wizard, or set Kyoka Quester RPC`,
+		].join('\n'),
+		sections: [
+			[
+				...(note ? [note, ``] : []),
+				`⚡ **Current RPC:** ${describeRpcConfig(cfg)}`,
+				`⌨️ **Quick CLI:** \`${prefix}rpc preset kyoka_quester\` or \`${prefix}rpc spotify "Starboy" "The Weeknd"\``,
+			].join('\n'),
+			`**🔥 1-Click Presets:**\n${presetLines}`,
 		],
-		components: [
+		actionRows: [
 			{
 				type: 1,
 				components: [
 					{
-						type: 3, // StringSelect for ALL RPC presets + Wizard + Off
+						type: 3,
 						custom_id: RPC_SELECT_ID,
-						placeholder: 'Select any Rich Presence preset (GTA6, Minecraft, Spotify, Twitch)...',
+						placeholder: '⚡ Select any Rich Presence preset (Kyoka, GTA6, Minecraft, Spotify)...',
 						options: [
 							...Object.entries(RPC_PRESETS).map(([key, entry]) => ({
 								label: entry.label,
@@ -2240,25 +2235,26 @@ function buildRpcStudioPayload(
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 1, label: 'Minecraft', custom_id: `${RPC_BTN_PREFIX}preset:minecraft` },
-					{ type: 2, style: 1, label: 'GTA6 Troll', custom_id: `${RPC_BTN_PREFIX}preset:gta6_troll` },
-					{ type: 2, style: 3, label: 'Spotify', custom_id: `${RPC_BTN_PREFIX}preset:spotify` },
-					{ type: 2, style: 2, label: 'Twitch', custom_id: `${RPC_BTN_PREFIX}preset:twitch` },
-					{ type: 2, style: 2, label: 'Custom Wizard', custom_id: `${RPC_BTN_PREFIX}wizard` },
+					{ type: 2, style: 3, label: '👑 Kyoka Quester', custom_id: `${RPC_BTN_PREFIX}preset:kyoka_quester` },
+					{ type: 2, style: 1, label: '🎮 Minecraft', custom_id: `${RPC_BTN_PREFIX}preset:minecraft` },
+					{ type: 2, style: 1, label: '🚗 GTA6 Troll', custom_id: `${RPC_BTN_PREFIX}preset:gta6_troll` },
+					{ type: 2, style: 3, label: '🎵 Spotify', custom_id: `${RPC_BTN_PREFIX}preset:spotify` },
+					{ type: 2, style: 2, label: '✨ Custom Wizard', custom_id: `${RPC_BTN_PREFIX}wizard` },
 				],
 			},
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 2, label: 'Dota 2', custom_id: `${RPC_BTN_PREFIX}preset:dota2` },
-					{ type: 2, style: 2, label: 'Terraria', custom_id: `${RPC_BTN_PREFIX}preset:terraria` },
-					{ type: 2, style: 2, label: 'Desktop IPC Script', custom_id: `${RPC_BTN_PREFIX}desktop` },
-					{ type: 2, style: 4, label: 'Turn Off RPC', custom_id: `${RPC_BTN_PREFIX}off` },
-					{ type: 2, style: 2, label: 'Help Menu', custom_id: `${HELP_TAB_PREFIX}rpc` },
+					{ type: 2, style: 2, label: '📺 Twitch', custom_id: `${RPC_BTN_PREFIX}preset:twitch` },
+					{ type: 2, style: 2, label: '⚔️ Dota 2', custom_id: `${RPC_BTN_PREFIX}preset:dota2` },
+					{ type: 2, style: 2, label: '💻 Desktop IPC', custom_id: `${RPC_BTN_PREFIX}desktop` },
+					{ type: 2, style: 4, label: '🛑 Turn Off', custom_id: `${RPC_BTN_PREFIX}off` },
+					{ type: 2, style: 2, label: '📚 Help', custom_id: `${HELP_TAB_PREFIX}rpc` },
 				],
 			},
 		],
-	};
+		footer: `-# 🎮 Rich Presence Engine  ·  Developed By **Kyoka**`,
+	});
 }
 
 async function handleRpc(
@@ -3682,27 +3678,57 @@ function buildOwnerChannelPanel(context: CommandRuntimeContext): ReplyPayload {
 	});
 }
 
-function buildBadgesChannelPanel(): ReplyPayload {
+function buildBadgesChannelPanel(context?: CommandRuntimeContext): ReplyPayload {
+	const cfg = context?.db.getBadgeMaxSettings() || {
+		freeGamesLimit: 100,
+		freeDailyRuns: 2,
+		premiumDailyRuns: 20,
+		batch500Usd: 0.25,
+		batch1000Usd: 0.5,
+	};
 	return buildV2ContainerPanel({
 		accentColor: 0xf1c40f,
 		thumbnailUrl: getPublicAssetUrl('kyoka-avatar.jpg'),
 		header: [
-			`**🏅 KYOKA BADGES & PLAN INSPECTOR**`,
-			`-# Inspect Discord profile flags & Kyoka subscription status`,
+			`**🏅 KYOKA BADGES, BADGEMAXXER & HYPESQUAD**`,
+			`-# Inspect Discord Badges, Unlock Played-Games Badges & Switch HypeSquad!`,
 		].join('\n'),
 		sections: [
-			`Detects **Staff**, **Partner**, **HypeSquad**, **Bug Hunter**, **Early Supporter**, **Verified Dev**, **Active Dev**, plus \`👑 PREMIUM\` / \`🎁 FREE\` plans.`,
+			[
+				`🏅 **Badge Inspector** — Staff, Partner, HypeSquad, Bug Hunter, Early Supporter, Dev`,
+				`🎮 **Free Game Batch** — \`${cfg.freeGamesLimit} games\` *(Limit: \`${cfg.freeDailyRuns}/day\`)*`,
+				`🔥 **500 Games Batch** — \`$${cfg.batch500Usd.toFixed(2)} USD\`  ·  💎 **1,000 Games** — \`$${cfg.batch1000Usd.toFixed(2)} USD\` *(or Premium)*`,
+				`💜 **HypeSquad Picker** — Bravery / Brilliance / Balance / Leave`,
+			].join('\n'),
 		],
 		actionRows: [
 			{
 				type: 1,
 				components: [
-					{ type: 2, style: 1, label: '🏅 Check My Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
-					{ type: 2, style: 2, label: '👤 Check Any User', custom_id: `${PANEL_BTN_PREFIX}open_badges` },
+					{ type: 2, style: 1, label: '🏅 My Badges', custom_id: `${PANEL_BTN_PREFIX}check_badges` },
+					{ type: 2, style: 2, label: '👤 Check User', custom_id: `${PANEL_BTN_PREFIX}open_badges` },
+					{ type: 2, style: 2, label: '📊 Daily Limits', custom_id: `${BADGE_BTN_PREFIX}limits` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 3, label: `🎮 ${cfg.freeGamesLimit} Games (Free)`, custom_id: `${BADGE_BTN_PREFIX}run:100` },
+					{ type: 2, style: 1, label: `🔥 500 Games ($${cfg.batch500Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:500` },
+					{ type: 2, style: 1, label: `💎 1000 Games ($${cfg.batch1000Usd.toFixed(2)})`, custom_id: `${BADGE_BTN_PREFIX}run:1000` },
+				],
+			},
+			{
+				type: 1,
+				components: [
+					{ type: 2, style: 2, label: '💜 Bravery', custom_id: `${BADGE_BTN_PREFIX}hs:1` },
+					{ type: 2, style: 2, label: '❤️ Brilliance', custom_id: `${BADGE_BTN_PREFIX}hs:2` },
+					{ type: 2, style: 2, label: '💚 Balance', custom_id: `${BADGE_BTN_PREFIX}hs:3` },
+					{ type: 2, style: 4, label: '🚪 Leave HS', custom_id: `${BADGE_BTN_PREFIX}hs:0` },
 				],
 			},
 		],
-		footer: `-# 🔍 Instant Profile Lookup  ·  Developed By **Kyoka**`,
+		footer: `-# 🏆 All-in-One Badge Suite  ·  Developed By **Kyoka**`,
 	});
 }
 
@@ -4097,8 +4123,8 @@ async function handlePanel(
 	if (panelType === 'link' || panelType === 'all') {
 		payloads.push(buildLinkChannelPanel());
 	}
-	if (panelType === 'badges' || panelType === 'all') {
-		payloads.push(buildBadgesChannelPanel());
+	if (panelType === 'badges' || panelType === 'badge' || panelType === 'all') {
+		payloads.push(buildBadgesChannelPanel(context));
 	}
 	if (panelType === 'badgemax' || panelType === 'all') {
 		payloads.push(buildBadgeMaxChannelPanel(context));

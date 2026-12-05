@@ -399,7 +399,8 @@ function buildArgsForCommand(
 			return { commandName: 'botinfo', args };
 		case 'badgemax':
 		case 'badgesmax':
-		case 'hypesquad': {
+		case 'hypesquad':
+		case 'badge': {
 			const first = positional[0]?.toLowerCase();
 			if (first === '100' || first === 'free') args.batch = '100';
 			else if (first === '500') args.batch = '500';

@@ -647,10 +647,10 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		// /script MUST be private & owner-only (blocked for regular user, ephemeral for owner)
 		await handleInteraction(mockClient, makeIx('script', [], 'u-caller'), context);
 		assert.ok(replies.at(-1).payload.content.includes('Private Owner Command'));
-		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal((replies.at(-1).payload.flags & 64), 64);
 
 		await handleInteraction(mockClient, makeIx('script', [], 'owner-1'), context);
-		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal((replies.at(-1).payload.flags & 64), 64);
 		assert.equal(replies.at(-1).payload.files[0].name, 'kyoka-auto-quest.js');
 
 		await handleInteraction(mockClient, makeIx('ping'), context);
@@ -683,7 +683,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 		// Owner backup snapshot export
 		await handleInteraction(mockClient, makeIx('owner', [{ name: 'action', value: 'backup' }], 'owner-1'), context);
 		assert.equal(replies.at(-1).payload.files[0].name, 'kyoka-quest-backup.json');
-		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal((replies.at(-1).payload.flags & 64), 64);
 
 		// Regular linked user gets THEIR OWN User RPC (target: 'user'), cannot change Bot RPC/status
 		await handleInteraction(mockClient, makeIx('rpc', [{ name: 'preset', value: 'gta6_troll' }], 'u-caller'), context);
@@ -858,7 +858,16 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			context,
 			'app-123',
 		);
-		assert.ok(messagesCreated.slice(beforePanels).some((m) => m.channelId === '999999999999999999' && m.payload.embeds?.[0]?.title?.includes('Rich Presence')));
+		assert.ok(
+			messagesCreated
+				.slice(beforePanels)
+				.some(
+					(m) =>
+						m.channelId === '999999999999999999' &&
+						m.payload.components?.[0]?.type === 17 &&
+						JSON.stringify(m.payload.components).includes('RICH PRESENCE (RPC) STUDIO'),
+				),
+		);
 
 		const beforeAllPanels = messagesCreated.length;
 		await handlePrefixMessage(
@@ -947,7 +956,7 @@ test('Discord slash commands, modular help UI, RPC presets, prefix & owner gate 
 			},
 			context,
 		);
-		assert.equal(replies.at(-1).payload.flags, 64);
+		assert.equal((replies.at(-1).payload.flags & 64), 64);
 
 		// Voice Channel Join + Live Stream (prefix & slash) + persistence + *myacconline 7days + /badges
 		await handleInteraction(
