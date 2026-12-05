@@ -400,12 +400,17 @@ export class KyokaDatabase {
 			throw new Error('Supabase REST not configured');
 		}
 		const url = `${this.supabaseRestUrl}/rest/v1/${pathAndQuery.replace(/^\/+/, '')}`;
+		const authHeaders: Record<string, string> = {
+			apikey: this.supabaseRestKey,
+			'Content-Type': 'application/json',
+		};
+		if (!this.supabaseRestKey.startsWith('sb_')) {
+			authHeaders.Authorization = `Bearer ${this.supabaseRestKey}`;
+		}
 		return fetch(url, {
 			...init,
 			headers: {
-				apikey: this.supabaseRestKey,
-				Authorization: `Bearer ${this.supabaseRestKey}`,
-				'Content-Type': 'application/json',
+				...authHeaders,
 				...(init.headers || {}),
 			},
 		});
@@ -603,32 +608,34 @@ export class KyokaDatabase {
 	}
 
 	private async initPostgresIfConfigured(): Promise<void> {
+		// Prefer IPv4-safe Supabase HTTPS REST whenever SUPABASE_URL + key are configured
+		await this.initSupabaseRestIfConfigured();
+		if (this.pgEnabled) return;
+
 		const rawCandidates = [
 			process.env.DATABASE_URL,
 			process.env.POSTGRES_URL,
 			process.env.POSTGRESQL_URL,
 			process.env.SUPABASE_DATABASE_URL,
 			process.env.SUPABASE_DB_URL,
-			process.env.SUPABASE_URL,
 		]
 			.map((v) => (v || '').trim())
 			.filter(Boolean);
 		const pgUrl =
 			rawCandidates.find((v) => /^postgres(?:ql)?:\/\//i.test(v)) || rawCandidates[0] || '';
 		if (!pgUrl) {
-			await this.initSupabaseRestIfConfigured();
-			if (!this.pgEnabled && !this.pgError) {
+			if (!this.pgError) {
 				this.pgError = 'Supabase not configured (set SUPABASE_URL + SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY)';
 				console.error(`[Kyoka DB] ERROR: ${this.pgError}`);
 			}
 			return;
 		}
 		if (!/^postgres(?:ql)?:\/\//i.test(pgUrl)) {
-			await this.initSupabaseRestIfConfigured();
-			if (this.pgEnabled) return;
-			this.pgError =
-				'DATABASE_URL must be a postgresql:// connection string (or set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY for IPv4 HTTPS).';
-			console.warn(`[Kyoka DB] ${this.pgError}`);
+			if (!this.pgError) {
+				this.pgError =
+					'DATABASE_URL must be a postgresql:// connection string (or set SUPABASE_URL + SUPABASE_SECRET_KEY for IPv4 HTTPS).';
+			}
+			console.error(`[Kyoka DB] ERROR: ${this.pgError}`);
 			return;
 		}
 		try {
@@ -863,7 +870,10 @@ export class KyokaDatabase {
 		} catch (err: any) {
 			this.supabaseRestUrl = null;
 			this.supabaseRestKey = null;
-			this.pgError = err?.message || String(err);
+			const causeMsg = err?.cause?.message || err?.cause?.code || '';
+			this.pgError = causeMsg
+				? `${err?.message || 'fetch failed'} (${causeMsg})`
+				: err?.message || String(err);
 			console.error(`[Kyoka DB] ERROR: Supabase REST connection failed — ${this.pgError}`);
 		}
 	}
